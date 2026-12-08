@@ -227,6 +227,23 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('Grupsuz', end($g['groups'])['name']);
     }
 
+    public function testUnmatchedNeighbourResolvedByNameAndSwitchIconDefault(): void
+    {
+        $devices = [$this->device(1, 'core-sw', 'X'), $this->device(2, 'kat2-sw', 'X', ['hostname' => 'kat2-sw.arya.local'])];
+        $ports = [1 => $this->port(1, 1, 'Ethernet1'), 2 => $this->port(2, 1, 'Ethernet2'), 3 => $this->port(3, 1, 'Ethernet3')];
+        $links = [
+            $this->link(1, 1, null, 0, 'KAT2-SW', 'Gi1/0/48', ''),                // LibreNMS eşleştirememiş ama Pharus'ta var
+            $this->link(2, 1, null, 0, 'depo-sw01', 'Gi1/0/1', ''),               // platform boş, Pharus'ta yok
+            $this->link(3, 1, null, 0, 'ist-pe01', 'ge-0/0/1', 'Juniper MX480'),   // operatör PE'si (adında pe01)
+        ];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, [], []);
+        $this->assertNotNull($this->edge($g, 'd1', 'd2'), 'ad eşleşmesiyle gerçek cihaza bağlanmalı');
+        $kinds = array_column($g['nodes'], 'kind', 'name');
+        $this->assertSame('switch', $kinds['depo-sw01'], 'bilinmeyen LLDP komşusu bulut değil switch');
+        $this->assertSame('cloud', $kinds['ist-pe01']);
+        $this->assertSame(2, $g['summary']['external']);
+    }
+
     public function testInvalidRulesAreIgnoredAndSpeedLabels(): void
     {
         $c = new Config(['layer_rules' => "([ => Core\nfoo => NotALayer\nbar => edge"]);

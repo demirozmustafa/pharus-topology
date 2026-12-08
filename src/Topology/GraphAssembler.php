@@ -77,11 +77,31 @@ final class GraphAssembler
         usort($links, fn ($a, $b) => $rank($a) <=> $rank($b));
         $xdpPairs = [];
 
+        // LibreNMS bazen LLDP/CDP komşusunu kendi cihazıyla eşleştiremez (remote_device_id = 0).
+        // Komşu adını Pharus'taki cihaz adlarıyla (hostname, sysName/görünen ad, domain'siz kısa ad, IP) karşılaştırıp bağla.
+        $byName = [];
+        foreach ($devices as $d) {
+            foreach ([$d['hostname'] ?? '', $d['name'] ?? '', $d['ip'] ?? ''] as $nm) {
+                $nm = mb_strtolower(trim((string) $nm));
+                if ($nm === '') {
+                    continue;
+                }
+                $byName[$nm] ??= (int) $d['id'];
+                $short = explode('.', $nm)[0];
+                if (! filter_var($nm, FILTER_VALIDATE_IP) && $short !== '') {
+                    $byName['~' . $short] ??= (int) $d['id'];
+                }
+            }
+        }
+
         foreach ($links as $l) {
             $lp = (int) $l['local_port_id'];
             $ld = (int) $l['local_device_id'];
             $rp = (int) ($l['remote_port_id'] ?? 0);
             $rd = (int) ($l['remote_device_id'] ?? 0);
+            if ($rd === 0 && ($rh0 = mb_strtolower(trim((string) ($l['remote_hostname'] ?? '')))) !== '') {
+                $rd = $byName[$rh0] ?? $byName['~' . explode('.', $rh0)[0]] ?? 0;
+            }
 
             if (! isset($nodes['d' . $ld])) {
                 continue;
@@ -140,7 +160,7 @@ final class GraphAssembler
                         'site' => $nodes['d' . $ld]['site'],
                         'location' => $nodes['d' . $ld]['location'],
                         'layer' => 'External',
-                        'kind' => $this->externalKind($platform),
+                        'kind' => $this->externalKind($platform, $rh, (string) ($l['remote_port'] ?? '')),
                         'status' => 'external',
                         'alerts' => ['critical' => 0, 'warning' => 0],
                         'url' => '',
@@ -592,23 +612,35 @@ final class GraphAssembler
         return 'generic';
     }
 
-    private function externalKind(string $platform): string
+    /**
+     * Pharus'ta izlenmeyen LLDP/CDP komşusunun simgesi. LLDP komşuları çoğunlukla ağ cihazıdır;
+     * bulut simgesi yalnızca ISP / operatör cihazı olduğu anlaşılanlara verilir.
+     */
+    private function externalKind(string $platform, string $hostname = '', string $port = ''): string
     {
         $p = strtolower($platform);
-        if ($p === '' || preg_match('~(juniper mx|asr|isr|router|mikrotik|huawei ne|nokia|7750)~', $p)) {
+        $h = strtolower($hostname);
+        if (preg_match('~(isp|telekom|turktelekom|superonline|turknet|vodafone|turkcell|kablonet|millenicom|netdirekt|ttnet|-ont|ont-)~', $h . ' ' . $p)
+            || preg_match('~(^|[-_.])(pe|ce|bras|bng)\d*([-_.]|$)~', $h)) {
             return 'cloud';
         }
-        if (preg_match('~(switch|catalyst|nexus|arista|procurve|aruba)~', $p)) {
-            return 'switch';
-        }
-        if (preg_match('~(fortigate|palo|asa|firewall|srx)~', $p)) {
+        if (preg_match('~(fortigate|fortinet|palo ?alto|pan-os|asa|firepower|firewall|srx|checkpoint|sophos|pfsense)~', $p . ' ' . $h)) {
             return 'firewall';
         }
-        if (preg_match('~(vmware|esx|linux|windows|server)~', $p)) {
+        if (preg_match('~(vmware|esx|vmnic|proxmox|hyper-v)~', $p . ' ' . $port . ' ' . $h)) {
+            return 'hypervisor';
+        }
+        if (preg_match('~(linux|windows|server|ubuntu|debian|centos|red hat)~', $p)) {
             return 'server';
         }
+        if (preg_match('~(access ?point|aironet|unifi ?ap|aruba ap|cambium|(^|[-_])ap\d)~', $p . ' ' . $h)) {
+            return 'ap';
+        }
+        if (preg_match('~(juniper mx|asr\d|isr\d|router|mikrotik|routeros|huawei ne|nokia 7750|vyos)~', $p)) {
+            return 'router';
+        }
 
-        return 'cloud';
+        return 'switch';
     }
 
     /**

@@ -12,7 +12,7 @@
     var C = { ok: '#4FAF5A', warn: '#F2A93B', crit: '#F0524F', accent: '#3BA3E0', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
     var S = {
         view: 'layered', data: null, cy: null, sitesOff: {}, onlyProblems: false, hideOob: false, hideExternal: false,
-        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, showAllSites: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
+        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'type'; } catch (e) { return 'type'; } })(), showAllSites: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
     };
     var $ = function (id) { return document.getElementById(id); };
     var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -282,7 +282,9 @@
             .replace(/^TenGigabitEthernet/i, 'Te').replace(/^GigabitEthernet/i, 'Gi').replace(/^FastEthernet/i, 'Fa')
             .replace(/^Ethernet/i, 'Et').replace(/^Management/i, 'Ma');
     }
+    function vendorIcon(n) { return S.iconStyle === 'vendor' && !n.external && n.icon; }
     function nodeIcon(n) {
+        if (vendorIcon(n)) { return n.icon; }
         var col = n.external ? '#9AA8BF' : n.status === 'down' || n.status === 'critical' ? '#FFB4B2' : n.status === 'warning' ? '#FFD49A' : '#D6E6F5';
         return window.PharusIcons ? window.PharusIcons.uri(n.kind || 'generic', col) : '';
     }
@@ -308,7 +310,7 @@
             els.push({
                 group: 'nodes',
                 data: { id: id, label: nodeLabel(n), status: n.status, icon: nodeIcon(n), parent: compound ? 'site:' + n._g : undefined },
-                classes: 's-' + n.status + (n.external ? ' external' : '') + (S.ego === id ? ' ego' : '')
+                classes: 's-' + n.status + (n.external ? ' external' : '') + (S.ego === id ? ' ego' : '') + (vendorIcon(n) ? ' vendor' : '')
             });
         });
         if (compound) {
@@ -340,6 +342,8 @@
         { selector: 'node.s-maintenance', style: { 'border-color': C.site, 'border-style': 'dashed' } },
         { selector: 'node.external', style: { 'background-opacity': 0, 'border-width': 1, 'border-style': 'dashed', 'border-color': '#3A4A66', 'background-width': 40, 'background-height': 40, 'color': '#A7B3C7', 'font-weight': 500 } },
         { selector: 'node.ego', style: { 'border-color': C.accent, 'border-width': 3.5, 'width': 62, 'height': 62, 'background-color': '#17304A' } },
+        { selector: 'node.vendor', style: { 'background-color': '#EEF3F9', 'background-width': 36, 'background-height': 36 } },
+        { selector: 'node.vendor.s-down', style: { 'background-color': '#FCE8E7' } },
         { selector: 'node.site', style: {
             'shape': 'round-rectangle', 'background-color': '#1787C9', 'background-opacity': 0.05,
             'border-width': 1, 'border-style': 'dashed', 'border-color': '#2C3B55', 'padding': 34,
@@ -441,7 +445,7 @@
             var n = vis.nodes[id], el = cy.getElementById(id);
             if (!el.length) { return; }
             el.data({ label: nodeLabel(n), icon: nodeIcon(n) });
-            el.classes('s-' + n.status + (n.external ? ' external' : '') + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
+            el.classes('s-' + n.status + (n.external ? ' external' : '') + (vendorIcon(n) ? ' vendor' : '') + (S.ego === n.id ? ' ego' : '') + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
         });
         vis.edges.forEach(function (e) {
             var el = cy.getElementById(e.id);
@@ -995,6 +999,16 @@
     mapsBtn.addEventListener('click', function () { renderMapBar(); mapsList.hidden = !mapsList.hidden; });
     document.addEventListener('click', function (ev) { if (!mapsBtn.contains(ev.target) && !mapsList.contains(ev.target)) { mapsList.hidden = true; } });
     renderMapBar();
+
+    document.querySelectorAll('[data-icons]').forEach(function (b) {
+        b.classList.toggle('is-on', b.getAttribute('data-icons') === S.iconStyle);
+        b.addEventListener('click', function () {
+            S.iconStyle = b.getAttribute('data-icons');
+            try { localStorage.setItem('pt-icon-style', S.iconStyle); } catch (e) { /* tarayıcı depolaması kapalı */ }
+            document.querySelectorAll('[data-icons]').forEach(function (x) { x.classList.toggle('is-on', x === b); });
+            render(true);
+        });
+    });
 
     var gsel = $('pt-groupby');
     gsel.value = S.groupBy;

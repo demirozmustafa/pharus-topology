@@ -58,6 +58,11 @@
         <button type="button" class="pt-chip" data-toggle="hideExternal">Dış komşuları gizle</button>
         <button type="button" class="pt-chip" data-toggle="allLabels">Tüm etiketler</button>
         <button type="button" class="pt-chip" data-toggle="showIsolated" title="LLDP/CDP ya da ARP/MAC komşuluğu bulunmayan cihazlar">Bağlantısız cihazlar</button>
+        <span class="pt-flabel">Simge</span>
+        <div class="pt-seg pt-seg-sm" role="group" aria-label="Simge stili">
+            <button type="button" data-icons="type" title="Switch, router, firewall… tip simgeleri">Cihaz tipi</button>
+            <button type="button" data-icons="vendor" title="Pharus'un üretici/OS simgeleri">Üretici</button>
+        </div>
         <div class="pt-spacer"></div>
         <label class="pt-search">
             <span class="sr-only">Cihaz ara</span>
