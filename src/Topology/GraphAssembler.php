@@ -20,9 +20,10 @@ final class GraphAssembler
      * @param  array<int, array{critical: int, warning: int}>  $alerts
      * @param  array<int, string>  $groupNames  LibreNMS cihaz grubu id => ad
      * @param  array<int, list<int>>  $deviceGroups  device_id => grup id'leri
+     * @param  array<int, array<string, bool>>  $portNames  device_id => küçük harf port adları (adla eşleştirmeyi doğrulamak için)
      * @return array<string, mixed>
      */
-    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts, array $groupNames = [], array $deviceGroups = []): array
+    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts, array $groupNames = [], array $deviceGroups = [], array $portNames = []): array
     {
         $layerRules = $this->config->layerRules();
         $aliases = $this->config->siteAliases();
@@ -89,29 +90,69 @@ final class GraphAssembler
         $xdpPairs = [];
 
         // LibreNMS bazen LLDP/CDP komşusunu kendi cihazıyla eşleştiremez (remote_device_id = 0).
-        // Komşu adını Pharus'taki cihaz adlarıyla (hostname, sysName/görünen ad, domain'siz kısa ad, IP) karşılaştırıp bağla.
+        // Bu durumda komşu adını Pharus'taki cihaz adlarıyla karşılaştırırız; ama çok müşterili ağda varsayılan adlar ve
+        // özel IP blokları çakışabilir. Bu yüzden yalnızca şu koşulların hepsi sağlanırsa bağlarız:
+        //  - ad tek bir cihaza denk gelir (IP ile eşleştirme yapılmaz, genel adlar atlanır),
+        //  - LLDP'nin bildirdiği uzak port aday cihazda vardır,
+        //  - iki cihazın cihaz grupları ayrışmaz (ikisi de gruptaysa en az bir ortak grup; işlev grupları sayılmaz).
         $byName = [];
         foreach ($devices as $d) {
-            foreach ([$d['hostname'] ?? '', $d['name'] ?? '', $d['ip'] ?? ''] as $nm) {
+            $keys = [];
+            foreach ([$d['hostname'] ?? '', $d['sysname'] ?? '', $d['name'] ?? ''] as $nm) {
                 $nm = mb_strtolower(trim((string) $nm));
-                if ($nm === '') {
+                if ($nm === '' || filter_var($nm, FILTER_VALIDATE_IP)) {
                     continue;
                 }
-                $byName[$nm] ??= (int) $d['id'];
-                $short = explode('.', $nm)[0];
-                if (! filter_var($nm, FILTER_VALIDATE_IP) && $short !== '') {
-                    $byName['~' . $short] ??= (int) $d['id'];
-                }
+                $keys[$nm] = true;
+                $keys['~' . explode('.', $nm)[0]] = true;
+            }
+            foreach (array_keys($keys) as $k) {
+                $byName[$k][] = (int) $d['id'];
             }
         }
+        $ignoreGroup = $this->config->groupIgnorePattern();
+        $realGroups = function (int $deviceId) use ($deviceGroups, $groupNames, $ignoreGroup): array {
+            return array_values(array_filter($deviceGroups[$deviceId] ?? [], fn ($g) => $ignoreGroup === null || ! preg_match(Config::delimit($ignoreGroup), $groupNames[$g] ?? '')));
+        };
+        $resolve = function (array $l) use ($byName, $portNames, $realGroups): int {
+            $rh = mb_strtolower(trim((string) ($l['remote_hostname'] ?? '')));
+            if ($rh === '' || filter_var($rh, FILTER_VALIDATE_IP) || preg_match('~^(fortigate|fgt|fg|switch|router|localhost|ap|firewall|default|unknown|none|cisco|hp|aruba|arista|juniper|mikrotik)([-_ ]?[a-z0-9]{0,6})?$~', $rh)) {
+                return 0;
+            }
+            $ids = $byName[$rh] ?? $byName['~' . explode('.', $rh)[0]] ?? [];
+            $ids = array_values(array_unique($ids));
+            if (count($ids) !== 1) {
+                return 0;
+            }
+            $cand = $ids[0];
+            $ld = (int) $l['local_device_id'];
+            if ($cand === $ld) {
+                return 0;
+            }
+            $rport = mb_strtolower(trim((string) ($l['remote_port'] ?? '')));
+            if ($rport !== '' && ! empty($portNames[$cand]) && ! isset($portNames[$cand][$rport])) {
+                return 0;
+            }
+            $ga = $realGroups($ld);
+            $gb = $realGroups($cand);
+            if ($ga && $gb && ! array_intersect($ga, $gb)) {
+                return 0;
+            }
+
+            return $cand;
+        };
+        $resolved = [];
 
         foreach ($links as $l) {
             $lp = (int) $l['local_port_id'];
             $ld = (int) $l['local_device_id'];
             $rp = (int) ($l['remote_port_id'] ?? 0);
             $rd = (int) ($l['remote_device_id'] ?? 0);
-            if ($rd === 0 && ($rh0 = mb_strtolower(trim((string) ($l['remote_hostname'] ?? '')))) !== '') {
-                $rd = $byName[$rh0] ?? $byName['~' . explode('.', $rh0)[0]] ?? 0;
+            if ($rd === 0 && strtolower((string) ($l['protocol'] ?? '')) !== 'mac') {
+                $rd = $resolve($l);
+                if ($rd > 0) {
+                    $resolved[$lp] = true;
+                }
             }
 
             if (! isset($nodes['d' . $ld])) {
@@ -207,6 +248,7 @@ final class GraphAssembler
                 'local_parent' => isset($parentOf[$lp]) ? ($ports[$parentOf[$lp]]['name'] ?? null) : null,
                 'remote_parent' => ($rp > 0 && isset($parentOf[$rp])) ? ($ports[$parentOf[$rp]]['name'] ?? null) : null,
                 'local_alias' => (string) ($localPort['alias'] ?? ''),
+                'by_name' => isset($resolved[$lp]),
                 'media' => self::linkMedia($localPort, $remotePort, (int) ($localPort['speed'] ?? $remotePort['speed'] ?? 0)),
                 'from' => $source,
             ];
@@ -350,7 +392,9 @@ final class GraphAssembler
                 'media_label' => self::MEDIA_LABELS[$m['media']['type']] ?? '',
                 'media_guess' => $m['media']['guess'],
                 'xcvr' => $m['media']['xcvr'],
+                'by_name' => ! empty($m['by_name']),
             ], $list),
+            'by_name' => count(array_filter($list, fn ($m) => ! empty($m['by_name']))) > 0,
         ];
     }
 

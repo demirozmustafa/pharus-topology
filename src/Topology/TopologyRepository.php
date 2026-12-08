@@ -151,9 +151,23 @@ final class TopologyRepository
             }
         }
 
+        // Adla eşleştirmeyi doğrulamak için cihazların port adları
+        $portNames = [];
+        foreach (array_chunk($deviceIds, 500) as $chunk) {
+            DB::table('ports')->whereIn('device_id', $chunk)->where('deleted', 0)->get(['device_id', 'ifName', 'ifDescr'])
+                ->each(function ($p) use (&$portNames): void {
+                    foreach ([$p->ifName, $p->ifDescr] as $n) {
+                        if ($n !== null && $n !== '') {
+                            $portNames[(int) $p->device_id][mb_strtolower((string) $n)] = true;
+                        }
+                    }
+                });
+        }
+
         $deviceRows = $devices->map(fn (Device $d) => [
             'id' => $d->device_id,
             'name' => $d->displayName(),
+            'sysname' => (string) $d->sysName,
             'hostname' => $d->hostname,
             'ip' => (string) ($d->ip ?? $d->hostname),
             'hardware' => (string) $d->hardware,
@@ -167,7 +181,7 @@ final class TopologyRepository
             'icon' => asset($d->icon),
         ])->all();
 
-        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts, $groupNames, $deviceGroups);
+        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts, $groupNames, $deviceGroups, $portNames);
         $graph['sources'] = $this->config->includeMac() ? ['LLDP/CDP', 'ARP/MAC'] : ['LLDP/CDP'];
 
         return $graph;

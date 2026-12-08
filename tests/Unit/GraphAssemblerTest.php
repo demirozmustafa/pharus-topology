@@ -311,6 +311,44 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('Arista SFP-10G 10GBASE-LR', $g['edges'][0]['members'][0]['xcvr']);
     }
 
+    public function testNameMatchingIsStrictAcrossCustomers(): void
+    {
+        // Ilkem switch'i LLDP'de firewall'ı "ilkem-60f" görüyor; MoneyPay'in mp-fw02'si farklı grupta.
+        $devices = [
+            $this->device(1, 'backbonesw', 'X'),
+            $this->device(2, 'mp-fw02', 'X', ['type' => 'firewall', 'os' => 'fortigate', 'sysname' => 'FGT60F-ILKEM']),
+            $this->device(3, 'ilkem-60f', 'X', ['type' => 'firewall', 'os' => 'fortigate', 'hostname' => 'ilkem-60f.ilkempetrol.com.tr']),
+            $this->device(4, 'dup-a', 'X', ['hostname' => 'kat-sw']), $this->device(5, 'dup-b', 'X', ['hostname' => 'kat-sw']),
+        ];
+        $ports = [];
+        foreach (range(1, 6) as $p) {
+            $ports[$p] = $this->port($p, 1, 'p' . $p);
+        }
+        $names = [10 => 'Ilkem Petrol', 20 => 'MoneyPay', 30 => 'Firewalls'];
+        $groups = [1 => [10], 2 => [20, 30], 3 => [10, 30], 4 => [10], 5 => [10]];
+        $portNames = [2 => ['internal1' => true], 3 => ['internal1' => true], 4 => ['gi1' => true], 5 => ['gi1' => true]];
+        $links = [
+            $this->link(1, 1, null, 0, 'FGT60F-ILKEM', 'internal1', ''),               // sysName mp-fw02 ile çakışıyor ama grup farklı: bağlanmamalı
+            $this->link(2, 1, null, 0, 'ilkem-60f', 'internal1', ''),                   // doğru eşleşme (kısa ad, aynı grup, port var)
+            $this->link(3, 1, null, 0, 'kat-sw', 'gi1', ''),                             // iki cihazda aynı ad: belirsiz
+            $this->link(4, 1, null, 0, 'ilkem-60f.ilkempetrol.com.tr', 'port99', ''),  // port aday cihazda yok
+            $this->link(5, 1, null, 0, '172.16.254.1', 'eth0', ''),                      // IP ile eşleştirme yok
+            $this->link(6, 1, null, 0, 'FortiGate-60F', 'internal', ''),               // genel ad
+        ];
+        $c = new Config(['group_ignore' => '^firewalls$']);
+        $g = (new GraphAssembler($c))->assemble($devices, $ports, $links, [], [], $names, $groups, $portNames);
+        $this->assertNull($this->edge($g, 'd1', 'd2'), 'farklı müşteri grubundaki firewall\'a bağlanmamalı');
+        $e = $this->edge($g, 'd1', 'd3');
+        $this->assertNotNull($e);
+        $this->assertTrue($e['by_name']);
+        $this->assertSame(1, $e['count'], 'port99 kaydı yanlış porta bağlanmamalı');
+        $this->assertNull($this->edge($g, 'd1', 'd4'));
+        $this->assertNull($this->edge($g, 'd1', 'd5'));
+        $ext = array_column(array_filter($g['nodes'], fn ($n) => $n['external']), 'name');
+        sort($ext);
+        $this->assertSame(['172.16.254.1', 'FGT60F-ILKEM', 'FortiGate-60F', 'ilkem-60f.ilkempetrol.com.tr', 'kat-sw'], $ext);
+    }
+
     public function testInvalidRulesAreIgnoredAndSpeedLabels(): void
     {
         $c = new Config(['layer_rules' => "([ => Core\nfoo => NotALayer\nbar => edge"]);

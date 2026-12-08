@@ -647,6 +647,7 @@
         h += '<dl class="pt-dl"><dt>Toplam hız</dt><dd>' + esc(e.speed_label) + '</dd><dt>Doluluk</dt><dd>' + pct(e.util) + '</dd>' +
             '<dt>Üyeler</dt><dd>' + e.up_count + ' / ' + e.count + ' up</dd>' +
             (e.media_label ? '<dt>Kablo</dt><dd>' + esc(e.media_label) + (e.media_guess ? ' <span class="pt-muted">(SFP bilgisi yok, hız ve port adından tahmin)</span>' : '') + '</dd>' : '') +
+            (e.by_name ? '<dt>Eşleştirme</dt><dd>LibreNMS bu komşuyu eşleştirmemişti; LLDP adı tek cihaza denk geldiği, uzak port o cihazda bulunduğu ve cihaz grupları uyuştuğu için bağlandı.</dd>' : '') +
             (e.l3 ? '<dt>Kaynak</dt><dd>ARP/MAC eşleşmesi (LLDP/CDP yok, fiziksel kablo olmayabilir)</dd>' : '') + '</dl>';
         h += '<h3>Fiziksel linkler</h3><table class="pt-table"><thead><tr><th>' + esc(a.name) + '</th><th>' + esc(b.name) + '</th><th>Kablo</th><th>Hız</th><th>Doluluk</th></tr></thead><tbody>';
         e.members.forEach(function (m) {
