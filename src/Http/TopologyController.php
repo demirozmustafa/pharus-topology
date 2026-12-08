@@ -4,6 +4,7 @@ namespace Arya\PharusTopology\Http;
 
 use Arya\PharusTopology\Topology\Config;
 use Arya\PharusTopology\Topology\GraphAssembler;
+use Arya\PharusTopology\Topology\NocRepository;
 use Arya\PharusTopology\Topology\LayoutStore;
 use Arya\PharusTopology\Topology\MapStore;
 use Arya\PharusTopology\Topology\TopologyRepository;
@@ -96,12 +97,12 @@ class TopologyController extends Controller
     {
         $repo = $this->repository();
         $graph = $repo->graph($request->user());
-        $alerts = $repo->activeAlerts($request->user());
+        $alerts = $repo->activeAlerts($request->user(), true);
         $aliases = $this->config()->siteAliases();
         $bySite = [];
         foreach ($alerts as &$a) {
             $a['site'] = GraphAssembler::siteFor($a['location'], $aliases)[0];
-            if (! $a['hidden']) {
+            if (! $a['hidden'] && ! $a['ack']) {
                 $bySite[$a['site']] ??= ['critical' => 0, 'warning' => 0, 'total' => 0];
                 $bySite[$a['site']]['total']++;
                 if (isset($bySite[$a['site']][$a['severity']])) {
@@ -179,7 +180,7 @@ class TopologyController extends Controller
         }
         foreach ($alerts as $a) {
             $key = $keyOf['d' . $a['device_id']] ?? null;
-            if ($a['hidden'] || $key === null) {
+            if ($a['hidden'] || $a['ack'] || $key === null) {
                 continue;
             }
             if (isset($tiles[$key][$a['severity']])) {
@@ -190,8 +191,44 @@ class TopologyController extends Controller
             }
         }
 
+        // Pano için her cihaz (durum ızgarası) ve LibreNMS geçmişi (kesinti, alarm günlüğü, erişilebilirlik, trafik)
+        $names = [];
+        $cells = [];
+        foreach ($graph['nodes'] as $n) {
+            if ($n['external']) {
+                continue;
+            }
+            $id = (int) substr($n['id'], 1);
+            $names[$id] = $n['name'];
+            $cells[] = ['id' => $id, 'name' => $n['name'], 'ip' => $n['ip'] ?? '', 'status' => $n['status'], 'kind' => $n['kind'], 'g' => $keyOf[$n['id']] ?? '', 'url' => $n['url'] ?? ''];
+        }
+        $history = (new NocRepository())->collect($names);
+        foreach ($tiles as &$t) {
+            $d = $w = [];
+            foreach ($cells as $c) {
+                if ($c['g'] === $t['id'] && isset($history['availability'][$c['id']])) {
+                    if (isset($history['availability'][$c['id']]['d'])) {
+                        $d[] = $history['availability'][$c['id']]['d'];
+                    }
+                    if (isset($history['availability'][$c['id']]['w'])) {
+                        $w[] = $history['availability'][$c['id']]['w'];
+                    }
+                }
+            }
+            $t['sla_d'] = $d ? round(array_sum($d) / count($d), 3) : null;
+            $t['sla_w'] = $w ? round(array_sum($w) / count($w), 3) : null;
+        }
+        unset($t);
+        $allD = array_filter(array_column($history['availability'], 'd'), fn ($v) => $v !== null);
+        $allW = array_filter(array_column($history['availability'], 'w'), fn ($v) => $v !== null);
+        $history['sla_d'] = $allD ? round(array_sum($allD) / count($allD), 3) : null;
+        $history['sla_w'] = $allW ? round(array_sum($allW) / count($allW), 3) : null;
+        unset($history['availability']);
+
         return response()->json([
             'generated_at' => gmdate('c'),
+            'devices' => $cells,
+            'history' => $history,
             'top_links' => $topLinks,
             'tiles' => array_values($tiles),
             'tiles_by' => $useGroups ? 'group' : 'location',
@@ -200,8 +237,9 @@ class TopologyController extends Controller
             'summary' => $graph['summary'],
             'sites' => $graph['sites'],
             'alerts' => [
-                'critical' => count(array_filter($alerts, fn ($a) => ! $a['hidden'] && $a['severity'] === 'critical')),
-                'warning' => count(array_filter($alerts, fn ($a) => ! $a['hidden'] && $a['severity'] === 'warning')),
+                'critical' => count(array_filter($alerts, fn ($a) => ! $a['hidden'] && ! $a['ack'] && $a['severity'] === 'critical')),
+                'warning' => count(array_filter($alerts, fn ($a) => ! $a['hidden'] && ! $a['ack'] && $a['severity'] === 'warning')),
+                'acked' => count(array_filter($alerts, fn ($a) => ! $a['hidden'] && $a['ack'])),
                 'hidden' => count(array_filter($alerts, fn ($a) => $a['hidden'])),
                 'by_site' => (object) $bySite,
                 'items' => array_slice(array_values(array_filter($alerts, fn ($a) => ! $a['hidden'])), 0, 30),

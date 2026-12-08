@@ -95,6 +95,7 @@
                     <button type="button" class="pt-sw" data-toggle="hideExternal"><i></i>Pharus dışı komşuları gizle</button>
                     <button type="button" class="pt-sw" data-toggle="showIsolated" title="LLDP/CDP komşuluğu bulunmayan cihazlar"><i></i>Bağlantısız cihazlar</button>
                     <button type="button" class="pt-sw" data-toggle="allLabels"><i></i>Tüm link etiketleri</button>
+                    <button type="button" class="pt-sw" id="pt-flow" title="Linkler doluluğa göre renklenir, akan ışık trafiğin yönünü ve yoğunluğunu gösterir"><i></i>Trafik akışı</button>
                     <div class="pt-sec-h pt-mt">Simge</div>
                     <div class="pt-seg pt-seg-full" role="group" aria-label="Simge stili">
                         <button type="button" data-icons="type" title="Tip rengine göre yuvarlak simgeler">Düz</button>
@@ -135,6 +136,9 @@
                             <span><i class="lg lg-ext"></i>Pharus dışı komşu</span>
                             <span><i class="lg lg-l3"></i>ARP/MAC (kablo değil)</span>
                         </div>
+                        <div class="pt-lg-h">Trafik akışı (doluluk)</div>
+                        <div class="pt-lg-heat"><i></i><div><span>%0</span><span>%10</span><span>%30</span><span>%55</span><span>%75</span><span>%90+</span></div></div>
+                        <div class="pt-lg-hint" style="margin-top:4px">Akan ışık trafiğin yönünü gösterir; hız doluluğa göre artar.</div>
                         <div class="pt-lg-h">Kablo tipi</div>
                         <div class="pt-lg-grid">
                             <span><i class="lg lg-sm"></i>Fiber SM</span>

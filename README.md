@@ -13,7 +13,7 @@ Eklenti üç ekran getirir:
   - Visio, draw.io, PNG, SVG ve JSON dışa aktarma,
   - yöneticiler için elle düzenlenen yerleşimi kaydetme
 
-  bulunur. Üç yerleşim vardır:
+  bulunur. **Trafik akışı** açıkken (varsayılan) linkler doluluğa göre maviden kırmızıya renklenir ve üzerlerinde akan ışık trafiğin yönünü gösterir; hız doluluğa göre artar. Link panelinde iki yöndeki trafik bit/sn olarak yazılır. Üç yerleşim vardır:
   - **Katmanlı:** Katmanlar tüm gruplarda aynı hizada durur.
   - **Kompakt:** Gruplar sıkı bir ızgarada yer alır.
   - **Serbest:** Kuvvet tabanlı yerleşim kullanılır.
@@ -32,7 +32,12 @@ Eklenti üç ekran getirir:
 - **Kayıtlı haritalar** ("Haritalar" menüsü): Ekrandaki görünüm (gruplama, filtreler, cihaz çevresi, haritadan çıkarılan cihazlar, elle düzenlenen yerleşim) adıyla kaydedilir ve listeden tek tıkla açılır. Harita içeriği her açılışta güncel LLDP/CDP verisinden yeniden çizilir. Kaydetmek için global okuma yetkisi yeterlidir; haritayı oluşturan kişi ya da yönetici güncelleyip silebilir. Haritalar `storage/app/pharus-topology/maps.json` dosyasında tutulur.
 - **Visio ve draw.io dışa aktarma**: Ekrandaki (filtrelenmiş) görünüm `.vsdx` ya da `.drawio` olarak iner. Cihazlar simgeleriyle, linkler port ve doluluk etiketleriyle, gruplar kutu olarak gelir. Visio'da bağlantı uçları cihazlara yapışıktır, cihaz taşınınca bağlantı da gelir. Cihaz şekillerinde IP, OS, donanım, lokasyon ve katman "Shape Data" olarak bulunur.
 - **Cihaz sayfasında "Komşular" kartı**: Cihazın küçük komşuluk haritası ile yerel port, komşu, uzak port, hız ve doluluk tablosu. LLDP/CDP komşusu olmayan cihazlarda kart görünmez.
-- **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tek sayfaya sığan, koyu, kendini yenileyen pano. Üstte cihaz erişilebilirliği ve link sağlığı göstergeleri, kritik alarm ve uyarı sayıları, son 24 saatin eğilim eğrileri (ekran açık kaldıkça tarayıcıda biriktirilir). Ortada cihaz gruplarına göre sağlık kutuları (up/uyarı/kritik/down oranı, alarm ve link sorunu sayısı, ilk alarm) ve aktif sorunlar listesi (tıklanınca cihazın alarm sayfası açılır). Altta en yoğun linkler ve cihaz tiplerine göre dağılım. SSL sertifikası gibi düşük öncelikli alarmlar listede gizlenir, yalnızca sayıları gösterilir.
+- **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tek sayfaya sığan, ekran çözünürlüğüyle ölçeklenen koyu pano; veriler LibreNMS'in kendi tablolarından gelir.
+  - Üst şerit: erişilebilirlik (şimdi + LibreNMS'in 24 saat / 7 gün SLA'sı, saat saat down cihaz sayısı), kritik alarm ve uyarı (saatlik açılan alarm grafiği, `alert_log`), down cihazlar ve ne kadar süredir down oldukları (`device_outages`), son 24 saatin kesinti sayısı ile ortalama/en uzun süresi, link sağlığı ve en dolu linkler.
+  - Cihaz durumu: her cihaz, cihaz grubuna göre küçük bir kare; down olanlar yanıp söner, sorunlu cihazlar ve alarmları grup altında yazılır, grubun 24 saatlik SLA'sı başlıkta. Kareye gelince cihaz bilgisi çıkar, tıklayınca cihaz sayfası açılır.
+  - Aktif sorunlar: ne zamandan beri sürdüğü, yeni olanlar "YENİ", onaylananlar (acknowledged) "ONAYLI" etiketiyle. Yeni bir kritik alarm ya da down cihaz geldiğinde ekranın kenarı kısa süre kırmızı yanar.
+  - Son 24 saatin olay akışı (cihaz düştü/geldi, alarm açıldı/kapandı), kesinti zaman çizelgesi (cihaz başına kırmızı çubuklar, süren kesintiler hareketli) ve saat saat alarm yoğunluğu, anlık en çok trafik taşıyan arayüzler (giriş/çıkış).
+  - SSL sertifikası gibi düşük öncelikli alarmlar ayardan gizlenir, yalnızca sayıları gösterilir.
 
 Eklenti dependency map'i (elle girilen parent/child ilişkileri) kullanmaz. Kablolamayı LLDP/CDP komşuluklarından (`links` tablosu) otomatik çıkarır; isteğe bağlı olarak ARP/MAC eşleşmesi (`ipv4_mac`, `ipv4_addresses`) yalnızca LLDP'siz cihazları iliştirmek için kullanılabilir.
 

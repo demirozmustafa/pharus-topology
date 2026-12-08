@@ -1,146 +1,290 @@
-/* Pharus NOC – otomatik yenilenen duvar ekranı */
+/* Pharus NOC – duvar ekranı. Veri: /plugin/topology/noc/data (LibreNMS cihaz, alarm, kesinti, erişilebilirlik ve port tabloları). */
 (function () {
     'use strict';
     var cfg = JSON.parse(document.getElementById('noc-config').textContent);
     var $ = function (id) { return document.getElementById(id); };
-    var lastOk = 0, HKEY = 'pt-noc-history', hist = [];
-    try { hist = JSON.parse(localStorage.getItem(HKEY) || '[]'); } catch (e) { hist = []; }
+    var lastOk = 0, D = null, seen = null, newIds = {}, skew = 0;
+    var C = { ok: '#2FBF68', warn: '#F2A93B', crit: '#F0524F', blue: '#3BA3E0', teal: '#2BB3A3' };
+    var KIND = window.PharusIcons ? window.PharusIcons.labels : {};
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
         });
     }
-    function ago(ts) {
-        var d = new Date(String(ts).replace(' ', 'T'));
-        if (isNaN(d)) { return ''; }
-        var m = Math.round((Date.now() - d.getTime()) / 60000);
-        if (m < 1) { return 'şimdi'; }
-        if (m < 60) { return m + ' dk'; }
-        if (m < 1440) { return Math.floor(m / 60) + ' sa'; }
-        return Math.floor(m / 1440) + ' gün';
+    function now() { return Math.floor(Date.now() / 1000) + skew; }
+    function dur(s) {
+        s = Math.max(0, s);
+        if (s < 3600) { return Math.max(1, Math.floor(s / 60)) + ' dk'; }
+        if (s < 86400) { var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h + ' sa' + (m ? ' ' + m + ' dk' : ''); }
+        var d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600);
+        return d + ' gün' + (hh ? ' ' + hh + ' sa' : '');
+    }
+    function ts(v) { var t = new Date(String(v).replace(' ', 'T')).getTime(); return isNaN(t) ? 0 : Math.floor(t / 1000); }
+    function hm(unix) { return new Date(unix * 1000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }); }
+    function rate(v) {
+        if (!v) { return '0'; }
+        var u = ['b/s', 'Kb/s', 'Mb/s', 'Gb/s', 'Tb/s'], i = 0;
+        while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+        return (v >= 100 ? Math.round(v) : (Math.round(v * 10) / 10)) + ' ' + u[i];
+    }
+    function pctTxt(v, dec) { return v == null ? '—' : '%' + (Math.round(v * Math.pow(10, dec)) / Math.pow(10, dec)); }
+    function bars(vals, color) {
+        var max = Math.max.apply(null, vals.concat([1]));
+        return '<div class="noc-bars" style="color:' + color + '">' + vals.map(function (v, i) {
+            return '<i class="' + (v ? 'on' : '') + (i === vals.length - 1 ? ' now' : '') + '" style="height:' + (v ? Math.max(12, v / max * 100) : 6) + '%" title="' + v + '"></i>';
+        }).join('') + '</div><div class="noc-axis"><span>-24 sa</span><span>-12 sa</span><span>şimdi</span></div>';
     }
     function tick() {
-        var now = new Date();
-        $('noc-clock').textContent = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
-        $('noc-date').textContent = now.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
+        var d = new Date();
+        $('noc-clock').textContent = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+        $('noc-date').textContent = d.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
         var stale = lastOk && (Date.now() - lastOk) > cfg.refresh * 3000;
         $('noc-live').classList.toggle('is-stale', !!stale);
         $('noc-live').innerHTML = '<i></i>' + (stale ? 'VERİ ESKİ' : 'CANLI');
     }
 
-    // Yarım daire gösterge
-    function gauge(el, pct, value, label, sub) {
-        var p = Math.max(0, Math.min(100, pct)), r = 62, len = Math.PI * r;
-        var col = p >= 98 ? '#39C16C' : p >= 90 ? '#F2A93B' : '#F0524F';
-        el.innerHTML = '<svg viewBox="0 0 160 92" width="176" height="100" aria-hidden="true">' +
-            '<path d="M18 84 A62 62 0 0 1 142 84" fill="none" stroke="#1A2740" stroke-width="13" stroke-linecap="round"/>' +
-            '<path d="M18 84 A62 62 0 0 1 142 84" fill="none" stroke="' + col + '" stroke-width="13" stroke-linecap="round" stroke-dasharray="' + (len * p / 100).toFixed(1) + ' ' + len.toFixed(1) + '"/>' +
-            '</svg><div class="noc-g-v" style="color:' + col + '">' + value + '</div><div class="noc-g-l">' + esc(label) + '</div><div class="noc-g-s">' + sub + '</div>';
+    // ---------- veri hazırlığı ----------
+    function prepare(d) {
+        var h = d.history || {};
+        var byDev = {};
+        d.devices.forEach(function (x) { byDev[x.id] = x; });
+        var openOut = {};
+        (h.outages || []).forEach(function (o) { if (o.end === null && (!openOut[o.device_id] || openOut[o.device_id] > o.start)) { openOut[o.device_id] = o.start; } });
+        var alertsBy = {};
+        d.alerts.items.forEach(function (a) { if (!a.ack) { (alertsBy[a.device_id] = alertsBy[a.device_id] || []).push(a); } });
+        return { byDev: byDev, openOut: openOut, alertsBy: alertsBy, h: h };
     }
-    // Bu ekranın tuttuğu geçmişten küçük eğri (son 24 saat)
-    function spark(key, color, h) {
-        var pts = hist.filter(function (x) { return x[key] != null; });
-        if (pts.length < 2) { return ''; }
-        var vals = pts.map(function (x) { return x[key]; }), t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
-        var max = Math.max.apply(null, vals), min = Math.min.apply(null, vals);
-        if (max === min) { max = min + 1; }
-        h = h || 40;
-        var line = pts.map(function (x) {
-            return ((x.t - t0) / (t1 - t0 || 1) * 300).toFixed(1) + ',' + (h - 3 - (x[key] - min) / (max - min) * (h - 8)).toFixed(1);
+
+    // ---------- KPI şeridi ----------
+    function kpis(d, P) {
+        var s = d.summary, h = P.h, n = now();
+        var down = d.devices.filter(function (x) { return x.status === 'down'; });
+        var up = s.devices - down.length, avail = s.devices ? up / s.devices * 100 : 100;
+        var ac = avail >= 99.5 ? 'ok' : avail >= 97 ? 'warn' : 'crit';
+        var hourly = h.alert_hourly || [];
+        var lastHour = hourly.length ? hourly[hourly.length - 1].critical + hourly[hourly.length - 1].warning : 0;
+        var outs24 = (h.outages || []).filter(function (o) { return o.start >= n - 86400; });
+        var closed = (h.outages || []).filter(function (o) { return o.end !== null; });
+        var mttr = closed.length ? closed.reduce(function (a, o) { return a + (o.end - o.start); }, 0) / closed.length : null;
+        var longest = closed.reduce(function (a, o) { return Math.max(a, o.end - o.start); }, 0);
+        var startsHourly = new Array(24).fill(0);
+        outs24.forEach(function (o) { var i = 23 - Math.floor((n - o.start) / 3600); if (i >= 0 && i < 24) { startsHourly[i]++; } });
+        var badLinks = s.edges_down + s.edges_degraded;
+        var html = '';
+        html += '<div class="noc-kpi ' + ac + '"><div class="noc-kpi-l"><span>Erişilebilirlik</span><span>şimdi</span></div>' +
+            '<div class="noc-kpi-v">' + pctTxt(avail, 1) + '<small>' + up + '/' + s.devices + '</small></div>' +
+            '<div class="noc-kpi-s">SLA 24 sa <b>' + pctTxt(h.sla_d, 2) + '</b> · 7 gün <b>' + pctTxt(h.sla_w, 2) + '</b></div>' +
+            bars(h.down_hourly || new Array(24).fill(0), C.crit) + '</div>';
+        html += '<div class="noc-kpi ' + (d.alerts.critical ? 'crit' : 'ok') + '"><div class="noc-kpi-l"><span>Kritik alarm</span><span>saatlik</span></div>' +
+            '<div class="noc-kpi-v">' + d.alerts.critical + (d.alerts.acked ? '<small>+' + d.alerts.acked + ' onaylı</small>' : '') + '</div>' +
+            '<div class="noc-kpi-s">son 1 saatte <b>' + lastHour + '</b> yeni alarm</div>' +
+            bars(hourly.map(function (x) { return x.critical; }), C.crit) + '</div>';
+        html += '<div class="noc-kpi ' + (d.alerts.warning ? 'warn' : 'ok') + '"><div class="noc-kpi-l"><span>Uyarı</span><span>saatlik</span></div>' +
+            '<div class="noc-kpi-v">' + d.alerts.warning + '</div>' +
+            '<div class="noc-kpi-s">24 saatte <b>' + hourly.reduce(function (a, x) { return a + x.recovered; }, 0) + '</b> alarm kapandı</div>' +
+            bars(hourly.map(function (x) { return x.warning; }), C.warn) + '</div>';
+        var downList = down.map(function (x) { return { name: x.name, since: P.openOut[x.id] }; })
+            .sort(function (a, b) { return (a.since || 9e12) - (b.since || 9e12); });
+        html += '<div class="noc-kpi ' + (down.length ? 'crit' : 'ok') + '"><div class="noc-kpi-l"><span>Down cihaz</span><span>süre</span></div>' +
+            '<div class="noc-kpi-v">' + down.length + '</div><div class="noc-mini">' +
+            (downList.length ? downList.slice(0, 3).map(function (x) {
+                return '<div class="noc-mini-r"><span>' + esc(x.name) + '</span><b>' + (x.since ? dur(n - x.since) : 'down') + '</b></div>';
+            }).join('') + (downList.length > 3 ? '<div class="noc-mini-r"><span>+' + (downList.length - 3) + ' cihaz daha</span></div>' : '') : '<div class="noc-mini-r"><span>Tüm cihazlar erişilebilir</span></div>') + '</div></div>';
+        html += '<div class="noc-kpi ' + (outs24.length ? 'warn' : 'ok') + '"><div class="noc-kpi-l"><span>Kesinti · 24 sa</span><span>başlangıç</span></div>' +
+            '<div class="noc-kpi-v">' + outs24.length + '</div>' +
+            '<div class="noc-kpi-s">' + (mttr != null ? 'ort. süre <b>' + dur(mttr) + '</b> · en uzun <b>' + dur(longest) + '</b>' : 'kapanan kesinti yok') + '</div>' +
+            bars(startsHourly, C.warn) + '</div>';
+        var top = (d.top_links || []).slice(0, 3), thr = d.thresholds || { warning: 70, critical: 90 };
+        html += '<div class="noc-kpi ' + (badLinks ? 'crit' : (s.edges_high_util ? 'warn' : 'ok')) + '"><div class="noc-kpi-l"><span>Linkler</span><span>doluluk</span></div>' +
+            '<div class="noc-kpi-v">' + (s.edges - badLinks) + '<small>/' + s.edges + ' sağlıklı</small></div>' +
+            '<div class="noc-kpi-s">' + (badLinks ? '<span class="r">' + badLinks + ' link sorunlu</span>' : s.links + ' fiziksel link · sorun yok') + '</div><div class="noc-mini">' +
+            top.map(function (l) {
+                var col = l.util >= thr.critical ? C.crit : l.util >= thr.warning ? C.warn : C.blue;
+                return '<div class="noc-mini-r"><span>' + esc(l.title) + '</span><b style="color:' + col + '">%' + l.util + '</b></div><div class="noc-ubar"><i style="width:' + Math.max(2, Math.min(100, l.util)) + '%;background:' + col + '"></i></div>';
+            }).join('') + '</div></div>';
+        $('noc-kpis').innerHTML = html;
+
+        var st = $('noc-state');
+        if (down.length || d.alerts.critical || badLinks) {
+            st.className = 'noc-state crit';
+            st.textContent = [down.length ? down.length + ' cihaz down' : '', d.alerts.critical ? d.alerts.critical + ' kritik alarm' : '', badLinks ? badLinks + ' link sorunlu' : ''].filter(Boolean).join(' · ');
+        } else if (d.alerts.warning) { st.className = 'noc-state warn'; st.textContent = d.alerts.warning + ' uyarı'; }
+        else { st.className = 'noc-state ok'; st.textContent = 'Tüm sistemler normal'; }
+    }
+
+    // ---------- cihaz durum ızgarası ----------
+    var RANK = { down: 4, critical: 3, warning: 2, maintenance: 1, up: 0 };
+    function dmap(d, P) {
+        var groups = {}, n = now();
+        (d.tiles || []).forEach(function (t) { groups[t.id] = { t: t, cells: [] }; });
+        d.devices.forEach(function (x) {
+            if (!groups[x.g]) { groups[x.g] = { t: { id: x.g, name: x.g || 'Grupsuz', devices: 0, problems: 0, sla_d: null }, cells: [] }; }
+            groups[x.g].cells.push(x);
         });
-        return '<svg class="noc-spark" viewBox="0 0 300 ' + h + '" preserveAspectRatio="none" aria-hidden="true">' +
-            '<polygon points="0,' + h + ' ' + line.join(' ') + ' 300,' + h + '" fill="' + color + '" opacity=".14"/>' +
-            '<polyline points="' + line.join(' ') + '" fill="none" stroke="' + color + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>';
+        var list = Object.keys(groups).map(function (k) { return groups[k]; }).filter(function (g) { return g.cells.length; });
+        list.forEach(function (g) {
+            g.cells.sort(function (a, b) { return (RANK[b.status] || 0) - (RANK[a.status] || 0) || a.name.localeCompare(b.name, 'tr'); });
+            g.down = g.cells.filter(function (c) { return c.status === 'down'; }).length;
+            g.crit = g.cells.filter(function (c) { return c.status === 'critical'; }).length;
+            g.warn = g.cells.filter(function (c) { return c.status === 'warning'; }).length;
+            g.score = g.down * 100 + g.crit * 10 + g.warn * 3 + (g.t.problems || 0) * 2;
+        });
+        list.sort(function (a, b) { return b.score - a.score || b.cells.length - a.cells.length || a.t.name.localeCompare(b.t.name, 'tr'); });
+        var cnt = { up: 0, warning: 0, critical: 0, down: 0, maintenance: 0 };
+        d.devices.forEach(function (x) { cnt[x.status] = (cnt[x.status] || 0) + 1; });
+        $('noc-dlegend').innerHTML = '<span class="noc-chip"><i style="background:#17432B;border:1px solid #1F5A38"></i>' + cnt.up + ' up</span>' +
+            (cnt.warning ? '<span class="noc-chip warn"><i style="background:' + C.warn + '"></i>' + cnt.warning + ' uyarı</span>' : '') +
+            (cnt.critical ? '<span class="noc-chip crit"><i style="background:#8E2A2A;border:1px solid ' + C.crit + '"></i>' + cnt.critical + ' kritik</span>' : '') +
+            (cnt.down ? '<span class="noc-chip crit"><i style="background:' + C.crit + '"></i>' + cnt.down + ' down</span>' : '') +
+            (cnt.maintenance ? '<span class="noc-chip"><i style="background:#154A6E"></i>' + cnt.maintenance + ' bakımda</span>' : '') +
+            '<span class="noc-chip" id="noc-dhidden" hidden></span>';
+        var box = $('noc-dmap');
+        box.innerHTML = list.map(function (g) {
+            var cls = g.down || g.crit ? 'crit' : (g.warn || g.t.problems ? 'warn' : '');
+            var low = g.t.sla_d != null && g.t.sla_d < 99.5;
+            var probs = g.cells.filter(function (c) { return c.status !== 'up'; }).slice(0, 4).map(function (c) {
+                var a = (P.alertsBy[c.id] || [])[0];
+                var why = c.status === 'down' ? 'down' + (P.openOut[c.id] ? ' · ' + dur(n - P.openOut[c.id]) : '') : (a ? a.rule : (c.status === 'maintenance' ? 'bakımda' : 'uyarı'));
+                return '<div class="' + (c.status === 'down' ? 'd' : c.status === 'critical' ? 'c' : 'w') + '"><b>' + esc(c.name) + '</b> · ' + esc(why) + '</div>';
+            }).join('');
+            return '<div class="noc-g ' + cls + '"><div class="noc-g-h"><span class="noc-g-n">' + esc(g.t.name) + '</span>' +
+                '<span class="noc-g-c">' + (g.cells.length - g.down) + '/' + g.cells.length + '</span>' +
+                (g.t.sla_d != null ? '<span class="noc-g-sla' + (low ? ' low' : '') + '" title="LibreNMS erişilebilirliği · 24 saat">' + pctTxt(g.t.sla_d, 2) + '</span>' : '') + '</div>' +
+                '<div class="noc-cells">' + g.cells.map(function (c) {
+                    return '<span class="noc-cell s-' + esc(c.status) + '" data-dev="' + c.id + '"></span>';
+                }).join('') + '</div>' + (probs ? '<div class="noc-g-p">' + probs + '</div>' : '') + '</div>';
+        }).join('');
+        // ekrana sığmayan grupları say (sıralama gereği hepsi sağlıklı olanlardır)
+        requestAnimationFrame(function () {
+            var r = box.getBoundingClientRect(), hidden = 0, hiddenDev = 0;
+            box.querySelectorAll('.noc-g').forEach(function (el) {
+                var b = el.getBoundingClientRect();
+                if (b.left >= r.right - 4 || b.top >= r.bottom - 4) { hidden++; hiddenDev += el.querySelectorAll('.noc-cell').length; }
+            });
+            var chip = $('noc-dhidden');
+            if (chip) { chip.hidden = !hidden; chip.textContent = '+' + hidden + ' grup / ' + hiddenDev + ' cihaz ekrana sığmadı'; }
+        });
     }
-    function record(d) {
-        var s = d.summary, now = Date.now();
-        hist.push({ t: now, up: s.devices - s.devices_down, crit: d.alerts.critical, warn: d.alerts.warning, bad: s.edges_down + s.edges_degraded });
-        hist = hist.filter(function (x) { return now - x.t < 864e5; });
-        if (hist.length > 1500) { hist = hist.filter(function (x, i) { return i % 2 === 0 || i > hist.length - 200; }); }
-        try { localStorage.setItem(HKEY, JSON.stringify(hist)); } catch (e) { /* depolama dolu ya da kapalı */ }
+
+    // ---------- sorunlar ----------
+    function problems(d, P) {
+        var n = now(), rows = [];
+        d.alerts.items.forEach(function (a) {
+            var t = ts(a.timestamp);
+            rows.push({ id: 'a' + a.id, rank: a.ack ? 0 : (a.severity === 'critical' ? 5 : 3), crit: a.severity === 'critical', ack: a.ack, title: a.device,
+                detail: a.rule + (a.location ? ' · ' + a.location : ''), since: t, url: a.url });
+        });
+        d.links.forEach(function (l) {
+            rows.push({ id: 'l' + l.title, rank: l.state === 'down' ? 4 : l.state === 'degraded' ? 4 : 2, crit: l.state === 'down' || l.state === 'critical', ack: false,
+                title: l.title, detail: l.detail, since: 0, url: '' });
+        });
+        rows.sort(function (a, b) { return b.rank - a.rank || (b.since || 0) - (a.since || 0); });
+        var c = rows.filter(function (r) { return r.crit && !r.ack; }).length, w = rows.filter(function (r) { return !r.crit && !r.ack; }).length, ak = rows.filter(function (r) { return r.ack; }).length;
+        $('noc-pchips').innerHTML = (c ? '<span class="noc-chip crit">' + c + ' kritik</span>' : '') + (w ? '<span class="noc-chip warn">' + w + ' uyarı</span>' : '') + (ak ? '<span class="noc-chip">' + ak + ' onaylı</span>' : '');
+        var box = $('noc-problems');
+        box.innerHTML = rows.length ? rows.slice(0, 40).map(function (r) {
+            var tag = r.url ? 'a' : 'div', isNew = newIds[r.id] || (r.since && n - r.since < 900 && !r.ack);
+            return '<' + tag + ' class="noc-p' + (r.crit ? ' crit' : '') + (r.ack ? ' ack' : '') + (newIds[r.id] ? ' new' : '') + '"' + (r.url ? ' href="' + esc(r.url) + '"' : '') + '>' +
+                '<span class="noc-p-bar"></span><div style="min-width:0"><div class="noc-p-t">' + esc(r.title) + (isNew ? '<em class="n">YENİ</em>' : '') + (r.ack ? '<em class="a">ONAYLI</em>' : '') + '</div>' +
+                '<div class="noc-p-d">' + esc(r.detail) + '</div></div>' +
+                '<div class="noc-p-time">' + (r.since ? dur(n - r.since) + '<small>' + hm(r.since) + '</small>' : '<small>şimdi</small>') + '</div></' + tag + '>';
+        }).join('') : '<div class="noc-ok">Aktif sorun yok.</div>';
+        requestAnimationFrame(function () {
+            var r = box.getBoundingClientRect(), hidden = 0;
+            box.querySelectorAll('.noc-p').forEach(function (el) { if (el.getBoundingClientRect().bottom > r.bottom - 1) { hidden++; el.style.visibility = 'hidden'; } });
+            var parts = [];
+            if (hidden) { parts.push('+ ' + hidden + ' sorun daha'); }
+            if (d.alerts.hidden) { parts.push(d.alerts.hidden + ' düşük öncelikli alarm gizlendi (ör. SSL sertifika)'); }
+            $('noc-pfoot').textContent = parts.join(' · ');
+        });
     }
-    function span() {
-        if (hist.length < 2) { return 'geçmiş toplanıyor'; }
-        var m = Math.round((hist[hist.length - 1].t - hist[0].t) / 60000);
-        return 'son ' + (m >= 60 ? Math.round(m / 60) + ' sa' : m + ' dk');
+
+    // ---------- olay akışı ----------
+    function events(d, P) {
+        var ev = (P.h.events || []);
+        $('noc-ecount').textContent = ev.length ? ev.length + (ev.length >= 60 ? '+' : '') + ' olay' : '';
+        $('noc-events').innerHTML = ev.length ? ev.map(function (e) {
+            return '<div class="noc-e ' + esc(e.kind) + '"><time>' + hm(e.time) + '</time><i></i><span><b>' + esc(e.device) + '</b> ' + esc(e.text) + '</span></div>';
+        }).join('') : '<div class="noc-empty good">Son 24 saatte kesinti ya da alarm olayı yok.</div>';
+        clip($('noc-events'), '.noc-e');
+    }
+
+    // ---------- zaman çizelgesi ----------
+    function timeline(d, P) {
+        var h = P.h, n = now(), t0 = n - 86400;
+        var lanes = {};
+        (h.outages || []).forEach(function (o) {
+            var L = lanes[o.device_id] = lanes[o.device_id] || { name: o.device, list: [], last: 0, open: false, total: 0 };
+            L.list.push(o); L.last = Math.max(L.last, o.start); if (o.end === null) { L.open = true; }
+            L.total += (o.end === null ? n : o.end) - Math.max(o.start, t0);
+        });
+        var arr = Object.keys(lanes).map(function (k) { return lanes[k]; }).sort(function (a, b) { return (b.open - a.open) || b.last - a.last; });
+        var hourly = h.alert_hourly || [], hmax = Math.max.apply(null, hourly.map(function (x) { return x.critical + x.warning; }).concat([1]));
+        var html = '<div class="noc-tl">';
+        html += '<div class="noc-tl-n"><b>Alarm yoğunluğu</b></div><div class="noc-tl-track heat">' + hourly.map(function (x, i) {
+            var v = x.critical + x.warning; if (!v) { return ''; }
+            var col = x.critical ? 'rgba(240,82,79,' : 'rgba(242,169,59,';
+            return '<i style="left:' + (i / 24 * 100) + '%;width:' + (100 / 24) + '%;background:' + col + (0.25 + 0.75 * v / hmax).toFixed(2) + ')" title="' + x.critical + ' kritik · ' + x.warning + ' uyarı"></i>';
+        }).join('') + '</div><div class="noc-tl-d">' + hourly.reduce(function (a, x) { return a + x.critical + x.warning; }, 0) + ' alarm</div>';
+        html += '<div class="noc-tl-sep"></div>';
+        var MAXL = 7;
+        arr.slice(0, MAXL).forEach(function (L) {
+            html += '<div class="noc-tl-n" title="' + esc(L.name) + '"><b>' + esc(L.name) + '</b></div><div class="noc-tl-track">' + L.list.map(function (o) {
+                var s = Math.max(o.start, t0), e = o.end === null ? n : o.end;
+                return '<i class="' + (o.end === null ? 'open' : '') + '" style="left:' + ((s - t0) / 864).toFixed(2) + '%;width:' + Math.max(0.3, (e - s) / 864).toFixed(2) + '%" title="' + hm(o.start) + ' → ' + (o.end === null ? 'sürüyor' : hm(o.end)) + '"></i>';
+            }).join('') + '</div><div class="noc-tl-d' + (L.open ? ' open' : '') + '">' + (L.open ? 'sürüyor' : dur(L.total)) + '</div>';
+        });
+        if (!arr.length) { html += '<div class="noc-tl-n"></div><div class="noc-empty good" style="padding:.3rem 0">Son 24 saatte cihaz kesintisi yok.</div><div></div>'; }
+        if (arr.length > MAXL) { html += '<div class="noc-tl-n noc-muted">+' + (arr.length - MAXL) + ' cihaz daha</div><div></div><div></div>'; }
+        var ticks = [0, 6, 12, 18, 24].map(function (k) { return k === 24 ? 'şimdi' : hm(t0 + k * 3600); });
+        html += '<div></div><div class="noc-tl-axis">' + ticks.map(function (x) { return '<span>' + x + '</span>'; }).join('') + '</div><div></div></div>';
+        $('noc-timeline').innerHTML = html;
+        var open = arr.filter(function (L) { return L.open; }).length;
+        $('noc-tl-sum').textContent = arr.length ? (h.outages || []).length + ' kesinti · ' + arr.length + ' cihaz' + (open ? ' · ' + open + ' sürüyor' : '') : '';
+    }
+
+    // ---------- trafik ----------
+    function traffic(d, P) {
+        var t = P.h.traffic || [];
+        $('noc-traffic').innerHTML = t.length ? t.map(function (p) {
+            var sp = p.speed || Math.max(p.in, p.out, 1), ui = Math.min(100, p.in / sp * 100), uo = Math.min(100, p.out / sp * 100), u = Math.max(ui, uo);
+            return '<a class="noc-t" href="' + esc(p.url) + '"><div class="noc-t-n">' + esc(p.device) + ' · ' + esc(p.port) + (p.alias ? '<small>' + esc(p.alias) + '</small>' : '') + '</div>' +
+                '<div class="noc-t-v">↓ <b>' + rate(p.in) + '</b><br>↑ <b>' + rate(p.out) + '</b> · %' + Math.round(u) + '</div>' +
+                '<div class="noc-t-b"><span><i style="width:' + Math.max(1, ui) + '%;background:' + C.blue + '"></i></span><span><i style="width:' + Math.max(1, uo) + '%;background:' + C.teal + '"></i></span></div></a>';
+        }).join('') : '<div class="noc-empty">Trafik verisi yok.</div>';
+        clip($('noc-traffic'), '.noc-t');
+    }
+    function clip(box, sel) {
+        requestAnimationFrame(function () {
+            var r = box.getBoundingClientRect();
+            box.querySelectorAll(sel).forEach(function (el) { el.style.visibility = el.getBoundingClientRect().bottom > r.bottom - 1 ? 'hidden' : ''; });
+        });
+    }
+
+    // ---------- yeni kritik durum: kısa uyarı ----------
+    function detectNew(d) {
+        var cur = {};
+        d.alerts.items.forEach(function (a) { if (!a.ack && a.severity === 'critical') { cur['a' + a.id] = 1; } });
+        d.devices.forEach(function (x) { if (x.status === 'down') { cur['dev' + x.id] = 1; } });
+        newIds = {};
+        if (seen) {
+            var fresh = Object.keys(cur).filter(function (k) { return !seen[k]; });
+            fresh.forEach(function (k) { newIds[k] = 1; });
+            if (fresh.length) {
+                var el = $('noc');
+                el.classList.remove('is-alarm'); void el.offsetWidth; el.classList.add('is-alarm');
+            }
+        }
+        seen = cur;
     }
 
     function render(d) {
-        var s = d.summary;
-        record(d);
-        var up = s.devices - s.devices_down, avail = s.devices ? up / s.devices * 100 : 100;
-        gauge($('g-avail'), avail, '%' + (Math.round(avail * 10) / 10), 'Cihaz erişilebilirliği', '<b>' + up + '</b> / ' + s.devices + ' up');
-        var bad = s.edges_down + s.edges_degraded, lh = s.edges ? (s.edges - bad) / s.edges * 100 : 100;
-        gauge($('g-links'), lh, '%' + (Math.round(lh * 10) / 10), 'Link sağlığı', s.links + ' link · ' + (bad ? '<b style="color:#FF8C88">' + bad + ' sorunlu</b>' : 'sorun yok'));
-        $('t-crit').className = 'noc-tile ' + (d.alerts.critical ? 'is-crit' : '');
-        $('t-crit').innerHTML = '<div class="noc-tile-l">KRİTİK ALARM</div><div class="noc-tile-v">' + d.alerts.critical + '</div><div class="noc-tile-s">' + s.devices_down + ' cihaz down</div>' + spark('crit', '#F0524F');
-        $('t-warn').className = 'noc-tile ' + (d.alerts.warning ? 'is-warn' : '');
-        $('t-warn').innerHTML = '<div class="noc-tile-l">UYARI</div><div class="noc-tile-v">' + d.alerts.warning + '</div><div class="noc-tile-s">' + (s.edges_high_util || 0) + ' yüksek doluluklu link</div>' + spark('warn', '#F2A93B');
-        $('t-trend').innerHTML = '<div class="noc-tile-l">EĞİLİM · ' + span() + '</div><div class="noc-trend-rows">' +
-            [['Up cihaz', 'up', '#39C16C', up], ['Kritik alarm', 'crit', '#F0524F', d.alerts.critical], ['Sorunlu link', 'bad', '#F2A93B', bad]].map(function (r) {
-                return '<div class="noc-trend-row"><span>' + r[0] + '</span><span style="position:relative;height:26px">' + spark(r[1], r[2], 26) + '</span><b>' + r[3] + '</b></div>';
-            }).join('') + '</div>';
-
-        // Sağlık kutuları: sorunlu olanlar önce
-        var tiles = (d.tiles || []).slice().sort(function (a, b) {
-            var sa = a.down * 4 + a.crit * 3 + a.critical * 3 + a.problems * 2 + a.warn + a.warning, sb = b.down * 4 + b.crit * 3 + b.critical * 3 + b.problems * 2 + b.warn + b.warning;
-            return sb - sa || b.devices - a.devices || a.name.localeCompare(b.name, 'tr');
-        });
-        var badT = tiles.filter(function (t) { return t.down || t.crit || t.critical || t.problems || t.warn || t.warning; }).length;
-        $('noc-site-sum').textContent = (d.tiles_by === 'group' ? 'cihaz grubuna göre' : 'lokasyona göre') + ' · ' + tiles.length + ' · ' + (badT ? badT + ' sorunlu' : 'hepsi sağlıklı');
-        var box = $('noc-sites');
-        box.innerHTML = tiles.map(function (t) {
-            var crit = t.down || t.crit || t.critical, warn = !crit && (t.problems || t.warn || t.warning);
-            var n = t.critical + t.warning;
-            var pc = function (v) { return v / t.devices * 100; };
-            var okW = pc(t.devices - t.down - t.crit - t.warn), wW = pc(t.warn), kW = pc(t.crit), cW = pc(t.down);
-            return '<div class="noc-site' + (crit ? ' is-crit' : warn ? ' is-warn' : '') + '"><div class="noc-site-h"><span>' + esc(t.name) + '</span>' + (n || t.problems ? '<em>' + (n + t.problems) + '</em>' : '') + '</div>' +
-                '<div class="noc-site-bar"><i style="width:' + okW + '%;background:#39C16C"></i><i style="width:' + wW + '%;background:#F2A93B"></i><i style="width:' + kW + '%;background:#E0703A"></i><i style="width:' + cW + '%;background:#F0524F"></i></div>' +
-                '<div class="noc-site-m"><span>' + (t.devices - t.down) + '/' + t.devices + ' up' + (t.down ? ' · <b style="color:#FF8C88">' + t.down + ' down</b>' : '') + '</span><span>' + n + ' alarm · ' + t.problems + ' link</span></div>' +
-                (t.alerts.length ? '<div class="noc-site-d" title="' + esc(t.alerts.join('\n')) + '">' + esc(t.alerts[0]) + '</div>' : '') + '</div>';
-        }).join('');
-        // Sorunlar: down/bozuk linkler, alarmlar (kritik önce), yüksek doluluk
-        var rows = [];
-        d.links.filter(function (l) { return l.state === 'down' || l.state === 'degraded'; }).forEach(function (l) {
-            rows.push({ crit: l.state === 'down', title: l.title, detail: l.detail, time: '', url: '' });
-        });
-        d.alerts.items.forEach(function (a) {
-            rows.push({ crit: a.severity === 'critical', title: a.device, detail: a.rule + (a.location ? ' · ' + a.location : ''), time: ago(a.timestamp), url: a.url });
-        });
-        d.links.filter(function (l) { return l.state === 'warning' || l.state === 'critical'; }).forEach(function (l) {
-            rows.push({ crit: l.state === 'critical', title: l.title, detail: l.detail, time: '', url: '' });
-        });
-        rows.sort(function (a, b) { return (b.crit ? 1 : 0) - (a.crit ? 1 : 0); });
-        $('noc-pcount').textContent = rows.length || '';
-        var MAX = 10;
-        $('noc-problems').innerHTML = rows.length ? rows.slice(0, MAX).map(function (r) {
-            var tag = r.url ? 'a' : 'div';
-            return '<' + tag + ' class="noc-p"' + (r.url ? ' href="' + esc(r.url) + '"' : '') + '><span class="noc-sev ' + (r.crit ? 'crit">KRİTİK' : 'warn">UYARI') + '</span>' +
-                '<div class="noc-p-main"><div class="noc-p-t">' + esc(r.title) + '</div><div class="noc-p-d">' + esc(r.detail) + '</div></div>' +
-                '<span class="noc-p-time">' + esc(r.time) + '</span></' + tag + '>';
-        }).join('') : '<div class="noc-ok">Aktif sorun yok.</div>';
-        var parts = [];
-        if (rows.length > MAX) { parts.push('+ ' + (rows.length - MAX) + ' sorun daha'); }
-        if (d.alerts.hidden) { parts.push(d.alerts.hidden + ' düşük öncelikli alarm (ör. SSL sertifika) gizlendi'); }
-        $('noc-hidden').textContent = parts.join(' · ');
-
-        // En yoğun linkler
-        var thr = d.thresholds || { warning: 70, critical: 90 };
-        $('noc-top').innerHTML = (d.top_links || []).length ? d.top_links.map(function (l) {
-            var c = l.util >= thr.critical ? 'crit' : l.util >= thr.warning ? 'warn' : '';
-            return '<div class="noc-top"><div class="noc-top-t">' + esc(l.title) + '<small>' + esc(l.ports) + '</small></div>' +
-                '<div class="noc-top-bar"><i class="' + c + '" style="width:' + Math.max(1.5, Math.min(100, l.util)) + '%"></i></div>' +
-                '<div class="noc-top-v">%' + l.util + '<small>' + esc(l.speed) + '</small></div></div>';
-        }).join('') : '<div class="noc-muted">Doluluk verisi yok.</div>';
-
-        // Cihaz tipleri
-        var labels = window.PharusIcons ? window.PharusIcons.labels : {};
-        $('noc-kinds').innerHTML = (d.kinds || []).map(function (k) {
-            return '<div class="noc-kind">' + (window.PharusIcons ? window.PharusIcons.svg(k.kind, k.down ? 'down' : k.warn ? 'warning' : null, 38) : '') +
-                '<div><b>' + k.total + '</b><span>' + esc(labels[k.kind] || k.kind) + (k.down ? ' · <em>' + k.down + ' sorunlu</em>' : '') + (k.warn ? ' · <em class="w">' + k.warn + ' uyarı</em>' : '') + '</span></div></div>';
-        }).join('');
-
+        D = d;
+        if (d.history && d.history.now) { skew = d.history.now - Math.floor(Date.now() / 1000); }
+        detectNew(d);
+        var P = prepare(d);
+        kpis(d, P); dmap(d, P); problems(d, P); events(d, P); timeline(d, P); traffic(d, P);
         $('noc-updated').textContent = 'güncellendi ' + new Date(d.generated_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
 
@@ -150,6 +294,26 @@
             .then(function (d) { lastOk = Date.now(); render(d); tick(); })
             .catch(function () { tick(); });
     }
+
+    // Hücre üzerine gelince cihaz bilgisi; tıklayınca cihaz sayfası
+    var tip = $('noc-tip');
+    document.addEventListener('mousemove', function (ev) {
+        var c = ev.target.closest && ev.target.closest('.noc-cell');
+        if (!c || !D) { tip.hidden = true; return; }
+        var x = D.devices.filter(function (k) { return String(k.id) === c.getAttribute('data-dev'); })[0];
+        if (!x) { tip.hidden = true; return; }
+        tip.hidden = false;
+        tip.innerHTML = '<b>' + esc(x.name) + '</b><small>' + esc([x.ip, KIND[x.kind] || x.kind, { up: 'Up', warning: 'Uyarı', critical: 'Kritik', down: 'Down', maintenance: 'Bakımda' }[x.status] || x.status].filter(Boolean).join(' · ')) + '</small>';
+        tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 10, ev.clientX + 14) + 'px';
+        tip.style.top = (ev.clientY + 16) + 'px';
+    });
+    document.addEventListener('click', function (ev) {
+        var c = ev.target.closest && ev.target.closest('.noc-cell');
+        if (!c || !D) { return; }
+        var x = D.devices.filter(function (k) { return String(k.id) === c.getAttribute('data-dev'); })[0];
+        if (x && x.url) { window.location.href = x.url; }
+    });
+    window.addEventListener('resize', function () { if (D) { render(D); } });
 
     $('noc-fs').addEventListener('click', function () {
         if (document.fullscreenElement) { document.exitFullscreen(); } else { document.documentElement.requestFullscreen(); }

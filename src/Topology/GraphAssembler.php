@@ -420,6 +420,9 @@ final class GraphAssembler
             'media_label' => self::MEDIA_LABELS[$edgeMedia] ?? '',
             'media_guess' => ! $l3Only && count(array_filter($list, fn ($m) => $m['media']['guess'])) === count($list),
             'util' => $util,
+            // Trafik yönü: kaynak portun çıkışı kaynaktan hedefe, girişi hedeften kaynağa akar (bit/sn)
+            'bps_fwd' => $l3Only ? 0 : (int) round($out * 8),
+            'bps_rev' => $l3Only ? 0 : (int) round($in * 8),
             'state' => $state,
             'bundle' => $bundle,
             'oob' => $isOob,

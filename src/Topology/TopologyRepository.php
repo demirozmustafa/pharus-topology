@@ -238,7 +238,7 @@ final class TopologyRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function activeAlerts(User $user): array
+    public function activeAlerts(User $user, bool $withAcked = false): array
     {
         $deviceIds = Device::hasAccess($user)->where('disabled', 0)->pluck('device_id')->all();
         if (! $deviceIds) {
@@ -251,11 +251,11 @@ final class TopologyRepository
             ->join('devices', 'alerts.device_id', '=', 'devices.device_id')
             ->leftJoin('locations', 'devices.location_id', '=', 'locations.id')
             ->whereIn('alerts.device_id', $deviceIds)
-            ->whereIn('alerts.state', self::ACTIVE_ALERT_STATES)
+            ->whereIn('alerts.state', $withAcked ? array_merge(self::ACTIVE_ALERT_STATES, [2]) : self::ACTIVE_ALERT_STATES)
             ->orderByRaw("FIELD(alert_rules.severity, 'critical', 'warning', 'ok')")
             ->orderByDesc('alerts.timestamp')
             ->limit(500)
-            ->get(['alerts.id', 'alerts.device_id', 'alerts.timestamp', 'alert_rules.name as rule', 'alert_rules.severity', 'devices.hostname', 'devices.sysName', 'devices.display', 'locations.location'])
+            ->get(['alerts.id', 'alerts.device_id', 'alerts.timestamp', 'alerts.state', 'alert_rules.name as rule', 'alert_rules.severity', 'devices.hostname', 'devices.sysName', 'devices.display', 'locations.location'])
             ->map(fn ($a) => [
                 'id' => (int) $a->id,
                 'device_id' => (int) $a->device_id,
@@ -264,6 +264,7 @@ final class TopologyRepository
                 'severity' => (string) $a->severity,
                 'location' => (string) $a->location,
                 'timestamp' => (string) $a->timestamp,
+                'ack' => (int) $a->state === 2,
                 'hidden' => $hide !== null && (bool) preg_match(Config::delimit($hide), (string) $a->rule),
                 'url' => self::deviceUrl((int) $a->device_id, 'alerts'),
             ])

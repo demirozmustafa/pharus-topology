@@ -7,51 +7,50 @@
     <link rel="stylesheet" href="{{ route('pharus-topology.asset', ['file' => 'noc.css']) }}?v={{ $version }}">
 </head>
 <body>
-<main class="noc">
+<main class="noc" id="noc">
     <header class="noc-head">
-        <span class="noc-live" id="noc-live"><i></i>CANLI</span>
         <span class="noc-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="19" cy="5" r="2.6" fill="currentColor"/><circle cx="19" cy="19" r="2.6" fill="currentColor"/><path d="M7.3 11 16.7 6M7.3 13l9.4 5" stroke="currentColor" stroke-width="1.8"/></svg></span>
-        <h1>Pharus NOC <span>· ağ durumu</span></h1>
-        <span class="noc-muted" id="noc-updated"></span>
+        <h1>Pharus NOC</h1>
+        <span class="noc-live" id="noc-live"><i></i>CANLI</span>
+        <span class="noc-state" id="noc-state"></span>
         <div class="noc-spacer"></div>
+        <span class="noc-muted" id="noc-updated"></span>
         <a class="noc-link" href="{{ route('pharus-topology.page') }}">Topoloji</a>
         <button type="button" class="noc-link" id="noc-fs">Tam ekran</button>
         <div class="noc-time"><span class="noc-clock" id="noc-clock">--:--</span><span class="noc-date" id="noc-date"></span></div>
     </header>
 
-    <section class="noc-panel">
-        <div class="noc-panel-h">Genel durum</div>
-        <div class="noc-overview">
-            <div class="noc-gauge" id="g-avail"></div>
-            <div class="noc-gauge" id="g-links"></div>
-            <div class="noc-tile" id="t-crit"></div>
-            <div class="noc-tile" id="t-warn"></div>
-            <div class="noc-tile noc-tile-wide" id="t-trend"></div>
+    <section class="noc-kpis" id="noc-kpis"></section>
+
+    <section class="noc-main">
+        <div class="noc-panel noc-dmap-panel">
+            <div class="noc-panel-h"><span>Cihaz durumu</span><span class="noc-chips" id="noc-dlegend"></span></div>
+            <div class="noc-dmap" id="noc-dmap"></div>
+        </div>
+        <div class="noc-side">
+            <div class="noc-panel noc-problems">
+                <div class="noc-panel-h"><span>Aktif sorunlar</span><span class="noc-chips" id="noc-pchips"></span></div>
+                <div class="noc-plist" id="noc-problems"></div>
+                <div class="noc-foot" id="noc-pfoot"></div>
+            </div>
+            <div class="noc-panel noc-events">
+                <div class="noc-panel-h"><span>Son 24 saat · olaylar</span><span class="noc-muted" id="noc-ecount"></span></div>
+                <div class="noc-elist" id="noc-events"></div>
+            </div>
         </div>
     </section>
 
-    <section class="noc-grid">
-        <div class="noc-panel noc-sites-panel">
-            <div class="noc-panel-h">Site sağlığı <span class="noc-muted" id="noc-site-sum"></span></div>
-            <div class="noc-site-grid" id="noc-sites"></div>
-        </div>
-        <div class="noc-panel noc-problems">
-            <div class="noc-panel-h">Aktif sorunlar <span class="noc-count" id="noc-pcount"></span></div>
-            <div id="noc-problems"></div>
-            <div class="noc-foot" id="noc-hidden"></div>
-        </div>
-    </section>
-
-    <section class="noc-grid noc-grid-b">
+    <section class="noc-bottom">
         <div class="noc-panel">
-            <div class="noc-panel-h">En yoğun linkler</div>
-            <div id="noc-top"></div>
+            <div class="noc-panel-h"><span>Kesinti ve alarm zaman çizelgesi · 24 saat</span><span class="noc-muted" id="noc-tl-sum"></span></div>
+            <div id="noc-timeline"></div>
         </div>
         <div class="noc-panel">
-            <div class="noc-panel-h">Cihaz tipleri</div>
-            <div class="noc-kinds" id="noc-kinds"></div>
+            <div class="noc-panel-h"><span>En çok trafik taşıyan arayüzler</span><span class="noc-muted">anlık</span></div>
+            <div id="noc-traffic"></div>
         </div>
     </section>
+    <div class="noc-tip" id="noc-tip" hidden></div>
 </main>
 <script type="application/json" id="noc-config">{!! json_encode([
     'dataUrl' => route('pharus-topology.noc.data'),

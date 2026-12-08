@@ -84,7 +84,7 @@
         return S.data.edges.filter(function (e) { return on[e.source] && on[e.target]; });
     }
     function autoEdgeEl(e) {
-        return { group: 'edges', data: { id: e.id, source: e.source, target: e.target, label: PT.edgeLabel(e), w: PT.edgeWidth(e) },
+        return { group: 'edges', data: Object.assign({ id: e.id, source: e.source, target: e.target, label: PT.edgeLabel(e), w: PT.edgeWidth(e) }, PT.flowData(e)),
             classes: PT.edgeClasses(e).replace(/\bsamerow\b/, '') + ' auto' };
     }
     function manualEdgeLabel(e) { return [e.label, MEDIA_SHORT[e.media]].filter(Boolean).join(' · '); }
@@ -106,13 +106,13 @@
                 'shape': 'round-rectangle', 'width': 'data(w)', 'height': 'data(h)', 'background-image': 'none', 'background-color': 'data(bc)', 'background-opacity': 0.055,
                 'border-width': 1.5, 'border-style': 'dashed', 'border-color': 'data(bc)', 'border-opacity': 0.75, 'corner-radius': 14,
                 'label': 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 26, 'color': 'data(bc)', 'font-size': 12.5, 'font-weight': 700,
-                'text-background-opacity': 0, 'z-index': 1, 'underlay-opacity': 0
+                'text-background-opacity': 0, 'z-index': 0, 'underlay-opacity': 0
             } },
             { selector: 'node.zone:selected', style: { 'border-style': 'solid', 'border-width': 2, 'underlay-opacity': 0, 'background-opacity': 0.09 } },
             { selector: 'node.note', style: {
                 'shape': 'round-rectangle', 'width': 'label', 'height': 'label', 'padding': 12, 'background-image': 'none', 'background-opacity': 1,
                 'background-color': t.note, 'border-width': 1, 'border-color': t.noteBorder, 'color': t.noteText, 'font-weight': 500, 'font-size': 12,
-                'text-valign': 'center', 'text-halign': 'center', 'text-margin-y': 0, 'text-max-width': 240, 'text-background-opacity': 0, 'z-index': 8,
+                'text-valign': 'center', 'text-halign': 'center', 'text-margin-y': 0, 'text-max-width': 240, 'text-background-opacity': 0, 'z-index': 12,
                 'corner-radius': 8, 'underlay-opacity': 0
             } },
             { selector: 'node.note:selected', style: { 'border-color': C.accent, 'border-width': 2 } },
@@ -148,6 +148,7 @@
         else { c.zoom(1); c.center(); }
         sel.forEach(function (id) { c.getElementById(id).select(); });
         bind(c);
+        PT.startFlow();
         setTool(E.editing ? E.tool : 'select', true);
         toolbar(); palette(); panel(); emptyHint(); updateHandle();
     }
@@ -168,7 +169,7 @@
         });
         want.forEach(function (e) {
             var el = c.getElementById(e.id), fresh = autoEdgeEl(e);
-            el.data({ label: fresh.data.label, w: fresh.data.w });
+            el.data(fresh.data);
             el.classes(fresh.classes);
         });
         if (!E.editing) { panel(); }
@@ -410,7 +411,7 @@
         if (c) {
             c.autoungrabify(!E.editing || t === 'link');
             c.boxSelectionEnabled(E.editing && t === 'select');
-            if (t === 'note' || t === 'zone') { c.nodes('.zone').unselectify(); } else { c.nodes('.zone').selectify(); }
+            if (t === 'note' || t === 'zone' || t === 'link') { c.nodes('.zone').unselectify(); } else { c.nodes('.zone').selectify(); }
         }
         $('pt-app').classList.toggle('is-linking', E.editing && t === 'link');
         if (!silent) { toolbarState(); }
@@ -448,10 +449,13 @@
         if (!E.editing) { return; }
 
         // bağlama: sürükle-bırak ya da iki tık
-        c.on('tapstart', 'node', function (ev) {
-            if (E.tool !== 'link' || !linkable(ev.target)) { return; }
-            E.linkDrag = { src: ev.target.id(), moved: false };
+        c.on('tapstart', function (ev) {
+            if (E.tool !== 'link') { return; }
+            var t = ev.target !== c && linkable(ev.target) ? ev.target : nodeAt(ev.position); // bölgenin üstünden de tutulabilsin
+            if (!t) { return; }
+            E.linkDrag = { src: t.id(), moved: false };
             c.userPanningEnabled(false);
+            c.boxSelectionEnabled(false);
         });
         c.on('tapdrag', function (ev) {
             if (!E.linkDrag) { return; }
@@ -463,6 +467,7 @@
             if (!E.linkDrag) { return; }
             var d = E.linkDrag; E.linkDrag = null;
             c.userPanningEnabled(true);
+            ev.preventDefault && ev.preventDefault();
             dropGhost();
             var tgt = nodeAt(ev.position);
             if (d.moved) {

@@ -152,6 +152,8 @@ textarea.pt-input { resize: vertical; min-height: 64px; }
 .pt-lg-icons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
 .pt-lg-icons span, .pt-lg-grid span { display: flex; align-items: center; gap: 7px; color: var(--text2); font-size: 12px; }
 .pt-lg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 14px; }
+.pt-lg-heat i { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #3F86C6 0%, #2BB3A3 9%, #3DB86B 32%, #E2BE1E 58%, #F08A24 78%, #E5483E 100%); }
+.pt-lg-heat div { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 3px; }
 .pt-lg-hint { color: var(--muted); font-size: 11.5px; margin-top: 10px; }
 .pt .lg { display: inline-block; width: 24px; flex: none; }
 .lg-up { border-top: 3px solid #3F86C6; }

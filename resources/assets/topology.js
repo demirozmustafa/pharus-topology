@@ -12,7 +12,7 @@
     var C = { ok: '#2E9E4F', warn: '#E8930C', crit: '#DD3B37', accent: '#1787C9', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
     var S = {
         view: 'layered', data: null, cy: null, sitesOff: {}, onlyProblems: false, hideOob: false, hideExternal: false,
-        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'type'; } catch (e) { return 'type'; } })(), showAllSites: false, theme: (function () { try { return localStorage.getItem('pt-theme') || 'light'; } catch (e) { return 'light'; } })(), groupFilter: '', dirty: false, selected: null, trace: null, timer: null, firstLoad: true
+        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'type'; } catch (e) { return 'type'; } })(), showAllSites: false, flow: (function () { try { return localStorage.getItem('pt-flow') !== '0'; } catch (e) { return true; } })(), theme: (function () { try { return localStorage.getItem('pt-theme') || 'light'; } catch (e) { return 'light'; } })(), groupFilter: '', dirty: false, selected: null, trace: null, timer: null, firstLoad: true
     };
     var $ = function (id) { return document.getElementById(id); };
     var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -321,7 +321,74 @@
         var a = nodeById(e.source), b = nodeById(e.target);
         if (S.view !== 'free' && a && b && a.layer === b.layer && a._g === b._g) { c.push('samerow'); }
         if (S.allLabels || e.state !== 'up' || e.count > 1) { c.push('lbl'); }
+        if (hasFlow(e)) { c.push('flow'); }
         return c.join(' ');
+    }
+
+    // ---------- Trafik akışı: renk doluluğa göre, akan ışık trafiğin yönünü ve yoğunluğunu gösterir ----------
+    var HEAT = [[0, [63, 134, 198]], [8, [43, 179, 163]], [30, [61, 184, 107]], [55, [226, 190, 30]], [75, [240, 138, 36]], [92, [229, 72, 62]]];
+    function heat(u) {
+        u = Math.max(0, Math.min(100, u || 0));
+        for (var i = 1; i < HEAT.length; i++) {
+            if (u <= HEAT[i][0]) {
+                var a = HEAT[i - 1], b = HEAT[i], k = (u - a[0]) / (b[0] - a[0]);
+                return 'rgb(' + a[1].map(function (v, j) { return Math.round(v + (b[1][j] - v) * k); }).join(',') + ')';
+            }
+        }
+        return 'rgb(' + HEAT[HEAT.length - 1][1].join(',') + ')';
+    }
+    function hasFlow(e) {
+        return S.flow && !e.oob && !e.l3 && e.media !== 'virtual' && e.media !== 'wireless' && e.state !== 'down' && e.state !== 'degraded' &&
+            e.util != null && ((e.bps_fwd || 0) + (e.bps_rev || 0)) > 0;
+    }
+    function flowData(e) {
+        var f = e.bps_fwd || 0, r = e.bps_rev || 0;
+        return { fc: heat(e.util), dir: f >= r ? 1 : -1, both: Math.min(f, r) > Math.max(f, r) * 0.35 ? 1 : 0, u: e.util || 0 };
+    }
+    function bps(v) {
+        if (!v) { return '0'; }
+        var u = ['b/s', 'Kb/s', 'Mb/s', 'Gb/s', 'Tb/s'], i = 0;
+        while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+        return (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + ' ' + u[i];
+    }
+    var FLOW = { raf: 0, last: 0, phase: {} };
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function flowTick(t) {
+        FLOW.raf = requestAnimationFrame(flowTick);
+        if (document.hidden || !S.cy || !S.flow || t - FLOW.last < 33) { return; }
+        var dt = Math.min(0.1, (t - FLOW.last) / 1000);
+        FLOW.last = t;
+        var cy = S.cy, eds = cy.edges('.flow');
+        if (!eds.length) { return; }
+        var ext = cy.extent();
+        cy.batch(function () {
+            eds.forEach(function (ed) {
+                var a = ed.source().position(), b = ed.target().position();
+                if (Math.max(a.x, b.x) < ext.x1 || Math.min(a.x, b.x) > ext.x2 || Math.max(a.y, b.y) < ext.y1 || Math.min(a.y, b.y) > ext.y2) { return; }
+                var len = Math.max(40, Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)));
+                var u = ed.data('u') || 0, speed = 55 + Math.min(100, u) * 3.2; // px/sn
+                var id = ed.id(), p = FLOW.phase[id] == null ? Math.random() : FLOW.phase[id];
+                p = (p + ed.data('dir') * speed * dt / len + 1) % 1;
+                FLOW.phase[id] = p;
+                var w = Math.min(0.22, 26 / len), pulses = [p, (p + 0.5) % 1];
+                if (ed.data('both')) { pulses = [p, (1 - p + 0.25) % 1]; }
+                pulses.sort(function (x, y) { return x - y; });
+                var base = ed.data('fc'), glow = 'rgba(255,255,255,0.95)';
+                var cols = [base], posi = [0];
+                pulses.forEach(function (q) {
+                    var lo = Math.max(posi[posi.length - 1] + 0.001, q - w), hi = Math.min(0.999, q + w);
+                    if (lo >= q || q >= hi) { return; }
+                    cols.push(base, glow, base); posi.push(lo, q, hi);
+                });
+                cols.push(base); posi.push(1);
+                ed.style({ 'line-fill': 'linear-gradient', 'line-gradient-stop-colors': cols, 'line-gradient-stop-positions': posi.map(function (x) { return Math.round(x * 1000) / 10 + '%'; }) });
+            });
+        });
+    }
+    function startFlow() {
+        if (FLOW.raf || reduceMotion) { return; }
+        FLOW.last = performance.now();
+        FLOW.raf = requestAnimationFrame(flowTick);
     }
 
     function elements(vis) {
@@ -343,7 +410,7 @@
             });
         }
         vis.edges.forEach(function (e) {
-            els.push({ group: 'edges', data: { id: e.id, source: e.source, target: e.target, label: edgeLabel(e), w: edgeWidth(e) }, classes: edgeClasses(e) });
+            els.push({ group: 'edges', data: Object.assign({ id: e.id, source: e.source, target: e.target, label: edgeLabel(e), w: edgeWidth(e) }, flowData(e)), classes: edgeClasses(e) });
         });
         return els;
     }
@@ -369,7 +436,7 @@
                 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 6, 'line-height': 1.3,
                 'text-background-color': t.edgeTextBg, 'text-background-opacity': 0.96, 'text-background-padding': 3, 'text-background-shape': 'round-rectangle',
                 'text-border-width': 1, 'text-border-color': t.edgeTextBorder, 'text-border-opacity': 1,
-                'underlay-shape': round ? 'ellipse' : 'round-rectangle', 'underlay-padding': 0, 'underlay-opacity': 0
+                'underlay-shape': round ? 'ellipse' : 'round-rectangle', 'underlay-padding': 0, 'underlay-opacity': 0, 'z-index': 10
             } },
             { selector: 'node.s-warning', style: { 'underlay-color': C.warn, 'underlay-opacity': 0.16, 'underlay-padding': 7 } },
             { selector: 'node.s-critical, node.s-down', style: { 'underlay-color': C.crit, 'underlay-opacity': 0.18, 'underlay-padding': 8 } },
@@ -404,6 +471,7 @@
             { selector: 'edge.m-copper', style: { 'line-outline-width': 0 } },
             { selector: 'edge.m-wireless', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5], 'line-outline-width': 0 } },
             { selector: 'edge.m-virtual', style: { 'line-style': 'dashed', 'line-dash-pattern': [14, 6], 'line-color': t.l3, 'line-outline-width': 0 } },
+            { selector: 'edge.flow', style: { 'line-color': 'data(fc)' } },
             { selector: 'edge.l3', style: { 'line-color': t.l3, 'line-style': 'dashed', 'line-dash-pattern': [2, 5], 'width': 2 } },
             { selector: 'edge.oob', style: { 'line-color': t.oob, 'line-style': 'dotted', 'width': 1.5 } },
             { selector: 'edge.st-warning', style: { 'line-color': C.warn, 'line-style': 'solid', 'color': t.warnText, 'text-border-color': C.warn, 'text-background-color': t.warnBg } },
@@ -469,6 +537,7 @@
             }
         }
         bindEvents(cy);
+        startFlow();
         setDirty(false);
         showPanel();
         if (!vis.edges.length && !Object.keys(vis.nodes).length) {
@@ -505,7 +574,7 @@
         vis.edges.forEach(function (e) {
             var el = cy.getElementById(e.id);
             if (!el.length) { return; }
-            el.data({ label: edgeLabel(e), w: edgeWidth(e) });
+            el.data(Object.assign({ label: edgeLabel(e), w: edgeWidth(e) }, flowData(e)));
             el.classes(edgeClasses(e) + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
         });
         showPanel();
@@ -692,6 +761,7 @@
             '<div class="pt-muted">' + esc([e.bundle, e.speed_label, e.oob ? 'yönetim' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
             '<span class="pt-badge-s st-' + esc(e.state) + '">' + esc(stateText(e.state)) + '</span></div>';
         h += '<dl class="pt-dl"><dt>Toplam hız</dt><dd>' + esc(e.speed_label) + '</dd><dt>Doluluk</dt><dd>' + pct(e.util) + '</dd>' +
+            (e.bps_fwd || e.bps_rev ? '<dt>Trafik</dt><dd class="pt-mono">' + esc(a.name) + ' → ' + esc(bps(e.bps_fwd)) + '<br>' + esc(b.name) + ' → ' + esc(bps(e.bps_rev)) + '</dd>' : '') +
             '<dt>Üyeler</dt><dd>' + e.up_count + ' / ' + e.count + ' up</dd>' +
             (e.media_label ? '<dt>Kablo</dt><dd>' + esc(e.media_label) + (e.media_guess ? ' <span class="pt-muted">(SFP bilgisi yok, hız ve port adından tahmin)</span>' : '') + '</dd>' : '') +
             (e.by_name === 'mac' ? '<dt>Eşleştirme</dt><dd>LLDP komşusu port olarak NIC MAC adresi bildirdi; bu MAC Pharus\'taki cihazın portuyla birebir eşleşti.</dd>' : '') +
@@ -830,7 +900,7 @@
             var u = new URL(window.location.href);
             if (S.ego) { u.searchParams.set('device', S.ego.slice(1)); u.searchParams.set('depth', S.egoDepth); }
             else { u.searchParams.delete('device'); u.searchParams.delete('depth'); }
-            if (S.map) { u.searchParams.set('map', S.map.id); u.searchParams.delete('device'); u.searchParams.delete('depth'); } else { u.searchParams.delete('map'); }
+            if (S.map && S.map.id) { u.searchParams.set('map', S.map.id); u.searchParams.delete('device'); u.searchParams.delete('depth'); } else { u.searchParams.delete('map'); }
             window.history.replaceState(null, '', u.toString());
         } catch (e) { /* eski tarayıcı */ }
     }
@@ -1108,6 +1178,16 @@
         });
     });
 
+    var flowBtn = $('pt-flow');
+    if (flowBtn) {
+        flowBtn.classList.toggle('is-on', S.flow);
+        flowBtn.addEventListener('click', function () {
+            S.flow = !S.flow;
+            flowBtn.classList.toggle('is-on', S.flow);
+            try { localStorage.setItem('pt-flow', S.flow ? '1' : '0'); } catch (e) { /* depolama kapalı */ }
+            render(true);
+        });
+    }
     var drawBtn = $('pt-draw');
     if (drawBtn) { drawBtn.addEventListener('click', startDrawing); }
     function applyTheme() {
@@ -1143,7 +1223,7 @@
         nodeIcon: nodeIcon, nodeLabel: nodeLabel, edgeLabel: edgeLabel, edgeWidth: edgeWidth, edgeClasses: edgeClasses,
         styleFor: styleFor, theme: theme, nodePanel: nodePanel, edgePanel: edgePanel, showPanel: showPanel, renderMapBar: renderMapBar,
         renderChrome: renderChrome, api: api, notify: notify, syncUrl: syncUrl, closeMap: closeMap, render: render, setManualChrome: setManualChrome,
-        layerName: layerName
+        layerName: layerName, flowData: flowData, startFlow: startFlow, bps: bps, heat: heat
     };
 
     load(false);
