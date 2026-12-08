@@ -21,9 +21,10 @@ final class GraphAssembler
      * @param  array<int, string>  $groupNames  LibreNMS cihaz grubu id => ad
      * @param  array<int, list<int>>  $deviceGroups  device_id => grup id'leri
      * @param  array<int, array<string, bool>>  $portNames  device_id => küçük harf port adları (adla eşleştirmeyi doğrulamak için)
+     * @param  array<string, list<array{device_id: int, port_id: int, name: string}>>  $macIndex  12 haneli MAC => port(lar)
      * @return array<string, mixed>
      */
-    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts, array $groupNames = [], array $deviceGroups = [], array $portNames = []): array
+    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts, array $groupNames = [], array $deviceGroups = [], array $portNames = [], array $macIndex = []): array
     {
         $layerRules = $this->config->layerRules();
         $aliases = $this->config->siteAliases();
@@ -114,7 +115,31 @@ final class GraphAssembler
         $realGroups = function (int $deviceId) use ($deviceGroups, $groupNames, $ignoreGroup): array {
             return array_values(array_filter($deviceGroups[$deviceId] ?? [], fn ($g) => $ignoreGroup === null || ! preg_match(Config::delimit($ignoreGroup), $groupNames[$g] ?? '')));
         };
-        $resolve = function (array $l) use ($byName, $portNames, $realGroups): int {
+        $devText = [];
+        foreach ($devices as $d) {
+            $devText[(int) $d['id']] = strtolower(($d['os'] ?? '') . ' ' . ($d['hardware'] ?? ''));
+        }
+        // LLDP komşusu bu cihaz olabilir mi? (uzak port cihazda var, üretici uyuşuyor, cihaz grupları ayrışmıyor)
+        $plausible = function (array $l, int $cand) use ($portNames, $realGroups, $devText): bool {
+            $ld = (int) $l['local_device_id'];
+            if ($cand === $ld) {
+                return false;
+            }
+            $rport = mb_strtolower(trim((string) ($l['remote_port'] ?? '')));
+            if ($rport !== '' && ! empty($portNames[$cand]) && ! isset($portNames[$cand][$rport]) && ! self::isMac($rport)) {
+                return false;
+            }
+            $va = self::vendorOf((string) ($l['remote_version'] ?? '') . ' ' . (string) ($l['remote_platform'] ?? ''));
+            $vb = self::vendorOf($devText[$cand] ?? '');
+            if ($va !== null && $vb !== null && $va !== $vb) {
+                return false;
+            }
+            $ga = $realGroups($ld);
+            $gb = $realGroups($cand);
+
+            return ! ($ga && $gb && ! array_intersect($ga, $gb));
+        };
+        $resolve = function (array $l) use ($byName, $plausible): int {
             $rh = mb_strtolower(trim((string) ($l['remote_hostname'] ?? '')));
             if ($rh === '' || filter_var($rh, FILTER_VALIDATE_IP) || preg_match('~^(fortigate|fgt|fg|switch|router|localhost|ap|firewall|default|unknown|none|cisco|hp|aruba|arista|juniper|mikrotik)([-_ ]?[a-z0-9]{0,6})?$~', $rh)) {
                 return 0;
@@ -124,34 +149,46 @@ final class GraphAssembler
             if (count($ids) !== 1) {
                 return 0;
             }
-            $cand = $ids[0];
-            $ld = (int) $l['local_device_id'];
-            if ($cand === $ld) {
-                return 0;
-            }
-            $rport = mb_strtolower(trim((string) ($l['remote_port'] ?? '')));
-            if ($rport !== '' && ! empty($portNames[$cand]) && ! isset($portNames[$cand][$rport])) {
-                return 0;
-            }
-            $ga = $realGroups($ld);
-            $gb = $realGroups($cand);
-            if ($ga && $gb && ! array_intersect($ga, $gb)) {
-                return 0;
-            }
 
-            return $cand;
+            return $plausible($l, $ids[0]) ? $ids[0] : 0;
         };
         $resolved = [];
+        $rejected = 0;
 
         foreach ($links as $l) {
             $lp = (int) $l['local_port_id'];
             $ld = (int) $l['local_device_id'];
             $rp = (int) ($l['remote_port_id'] ?? 0);
             $rd = (int) ($l['remote_device_id'] ?? 0);
+            // LibreNMS'in kendi eşleştirmesi de yanılabilir (ör. müşteriler arası çakışan özel IP'ler):
+            // uzak port kimliği yoksa eşleşmeyi doğrula, tutmuyorsa komşuyu dış komşu olarak çiz.
+            if ($rd > 0 && $rp === 0 && strtolower((string) ($l['protocol'] ?? '')) !== 'mac' && ! $plausible($l, $rd)) {
+                $rd = 0;
+                $rejected++;
+            }
+            // Uzak port bir MAC adresiyse (sunucu NIC'leri, ESXi) Pharus'taki portun MAC'iyle birebir eşleştir
+            $rportMac = strtolower(preg_replace('~[^0-9a-fA-F]~', '', (string) ($l['remote_port'] ?? '')) ?? '');
+            if ($rd === 0 && strlen($rportMac) === 12 && isset($macIndex[$rportMac])) {
+                $hits = array_values(array_filter($macIndex[$rportMac], fn ($h) => $h['device_id'] !== $ld));
+                // iLO/iDRAC/IPMI kartları sunucunun NIC MAC'lerini de raporlar; asıl cihazı seç
+                $noBmc = array_values(array_filter($hits, fn ($h) => ! preg_match('~(ilo|idrac|drac|ipmi|xcc|imm|cimc|bmc)~', $devText[$h['device_id']] ?? '')));
+                if ($noBmc) {
+                    $hits = $noBmc;
+                }
+                $devs = array_unique(array_column($hits, 'device_id'));
+                if (count($devs) === 1) {
+                    $rd = $hits[0]['device_id'];
+                    $rp = isset($ports[$hits[0]['port_id']]) ? $hits[0]['port_id'] : 0;
+                    if ($rp === 0) {
+                        $l['remote_port'] = $hits[0]['name'];
+                    }
+                    $resolved[$lp] = 'mac';
+                }
+            }
             if ($rd === 0 && strtolower((string) ($l['protocol'] ?? '')) !== 'mac') {
                 $rd = $resolve($l);
                 if ($rd > 0) {
-                    $resolved[$lp] = true;
+                    $resolved[$lp] = 'name';
                 }
             }
 
@@ -197,7 +234,9 @@ final class GraphAssembler
                     continue;
                 }
                 $rh = trim((string) ($l['remote_hostname'] ?? ''));
-                $platform = (string) ($l['remote_platform'] ?? '');
+                $platform = trim((string) ($l['remote_platform'] ?? ''));
+                $version = trim((string) ($l['remote_version'] ?? ''));
+                $descr = $platform !== '' ? $platform : $version;
                 if ($rh === '' || ($ignoreExternal && preg_match(Config::delimit($ignoreExternal), $rh . ' ' . $platform))) {
                     continue;
                 }
@@ -205,21 +244,29 @@ final class GraphAssembler
                     continue;
                 }
                 $seenLocalPorts[$lp] = true;
+                $rport0 = strtolower(trim((string) ($l['remote_port'] ?? '')));
+                $nodeName = self::neighbourName($rh, $platform);
                 $target = 'x:' . mb_strtolower($rh);
+                // Aynı genel adla (ör. "HPE ProLiant Server") gelen farklı cihazlar tek kutuda birleşmesin
+                if (self::isMac($rport0) && preg_match('~(\s|proliant|poweredge|server|localhost|^linux|^ubuntu|^vmware)~i', $rh)) {
+                    $mac = preg_replace('~[^0-9a-f]~', '', $rport0);
+                    $target .= '|' . substr($mac, 0, 10);
+                    $nodeName .= ' ' . implode(':', str_split(substr($mac, 6, 4), 2));
+                }
                 if (! isset($nodes[$target])) {
                     $nodes[$target] = [
                         'id' => $target,
                         'device_id' => null,
-                        'name' => self::neighbourName($rh, $platform),
+                        'name' => $nodeName,
                         'hostname' => $rh,
                         'ip' => '',
-                        'hardware' => $platform !== '' ? $platform : (self::neighbourName($rh, '') !== $rh ? $rh : ''),
+                        'hardware' => $descr !== '' ? self::shortDescr($descr) : (self::neighbourName($rh, '') !== $rh ? $rh : ''),
                         'os' => '',
                         'version' => (string) ($l['remote_version'] ?? ''),
                         'site' => $nodes['d' . $ld]['site'],
                         'location' => $nodes['d' . $ld]['location'],
-                        'layer' => 'External',
-                        'kind' => $this->externalKind($platform, $rh, (string) ($l['remote_port'] ?? '')),
+                        'layer' => self::externalLayer($xk = $this->externalKind($descr, $rh, (string) ($l['remote_port'] ?? ''))),
+                        'kind' => $xk,
                         'status' => 'external',
                         'alerts' => ['critical' => 0, 'warning' => 0],
                         'url' => '',
@@ -248,8 +295,8 @@ final class GraphAssembler
                 'local_parent' => isset($parentOf[$lp]) ? ($ports[$parentOf[$lp]]['name'] ?? null) : null,
                 'remote_parent' => ($rp > 0 && isset($parentOf[$rp])) ? ($ports[$parentOf[$rp]]['name'] ?? null) : null,
                 'local_alias' => (string) ($localPort['alias'] ?? ''),
-                'by_name' => isset($resolved[$lp]),
-                'media' => self::linkMedia($localPort, $remotePort, (int) ($localPort['speed'] ?? $remotePort['speed'] ?? 0)),
+                'by_name' => $resolved[$lp] ?? null,
+                'media' => self::linkMedia($localPort, $remotePort, (int) ($localPort['speed'] ?? $remotePort['speed'] ?? 0), (string) ($l['remote_port'] ?? '')),
                 'from' => $source,
             ];
 
@@ -270,7 +317,7 @@ final class GraphAssembler
         }
 
         $clusters = $this->clusters($nodes, $edges);
-        $groups = $this->deviceGroups($nodes, $edges, $groupNames, $deviceGroups);
+        $groups = $this->deviceGroups($nodes, $edges, $groupNames, $deviceGroups, $clusters);
 
         // Sitelerin görünen adı: en sık yazılış
         $sites = [];
@@ -306,7 +353,7 @@ final class GraphAssembler
             'groups' => $groups,
             'nodes' => array_values($nodes),
             'edges' => $edges,
-            'summary' => $this->summary($nodes, $edges),
+            'summary' => $this->summary($nodes, $edges) + ['rejected_matches' => $rejected],
         ];
     }
 
@@ -392,9 +439,9 @@ final class GraphAssembler
                 'media_label' => self::MEDIA_LABELS[$m['media']['type']] ?? '',
                 'media_guess' => $m['media']['guess'],
                 'xcvr' => $m['media']['xcvr'],
-                'by_name' => ! empty($m['by_name']),
+                'by_name' => $m['by_name'] ?? null,
             ], $list),
-            'by_name' => count(array_filter($list, fn ($m) => ! empty($m['by_name']))) > 0,
+            'by_name' => array_values(array_filter(array_column($list, 'by_name')))[0] ?? null,
         ];
     }
 
@@ -428,7 +475,7 @@ final class GraphAssembler
      * @param  array<int, list<int>>  $deviceGroups
      * @return list<array<string, mixed>>
      */
-    private function deviceGroups(array &$nodes, array $edges, array $groupNames, array $deviceGroups): array
+    private function deviceGroups(array &$nodes, array $edges, array $groupNames, array $deviceGroups, array $clusters = []): array
     {
         $size = [];
         foreach ($deviceGroups as $did => $gids) {
@@ -447,24 +494,86 @@ final class GraphAssembler
             return array_map(fn ($g) => 'g' . $g, $gids);
         };
 
+        $clusterName = [];
+        foreach ($clusters as $c) {
+            $clusterName['k' . $c['id']] = self::shortHost($c['hub']) . ($c['locations'] ? ' · ' . $c['locations'][0]['name'] : '');
+        }
+        $adj = [];
+        foreach ($edges as $e) {
+            $adj[$e['source']][] = $e['target'];
+            $adj[$e['target']][] = $e['source'];
+        }
+        $real = function (array $gids) use ($isIgnored): array {
+            return array_values(array_filter($gids, fn ($g) => ! $isIgnored($g)));
+        };
+
+        // 1) Gerçek (müşteri/yapı) grubu olan cihazlar: en dar grup
         foreach ($nodes as $id => $n) {
             if (! $n['external']) {
                 $list = $order($deviceGroups[$n['device_id']] ?? []);
                 $nodes[$id]['groups'] = $list ?: ['g0'];
-                $nodes[$id]['group'] = $nodes[$id]['groups'][0];
+                $hasReal = $real($deviceGroups[$n['device_id']] ?? []) !== [];
+                $nodes[$id]['group'] = $hasReal ? $list[0] : null;
+            }
+        }
+        // 2) Yalnızca işlev grubunda (ör. Firewalls) ya da grupsuz olanlar: komşularının çoğunluk grubu,
+        //    o da yoksa kendi bağlantı kümesi ("hub · lokasyon"). Böylece müşteri firewall'ları müşterisiyle kutulanır.
+        for ($pass = 0; $pass < 3; $pass++) {
+            foreach ($nodes as $id => $n) {
+                if ($n['external'] || $nodes[$id]['group'] !== null) {
+                    continue;
+                }
+                $votes = [];
+                foreach ($adj[$id] ?? [] as $o) {
+                    $g = $nodes[$o]['group'] ?? null;
+                    if ($g !== null && ! $nodes[$o]['external'] && $g !== 'g0' && $g[0] === 'g') {
+                        $votes[$g] = ($votes[$g] ?? 0) + 1;
+                    }
+                }
+                if ($votes) {
+                    arsort($votes);
+                    $nodes[$id]['group'] = (string) array_key_first($votes);
+                    if (! in_array($nodes[$id]['group'], $nodes[$id]['groups'], true)) {
+                        array_unshift($nodes[$id]['groups'], $nodes[$id]['group']);
+                    }
+                }
+            }
+        }
+        $clusterHasReal = [];
+        foreach ($nodes as $id => $n) {
+            if (! $n['external'] && $nodes[$id]['group'] !== null && $nodes[$id]['group'][0] === 'g' && $nodes[$id]['group'] !== 'g0') {
+                $clusterHasReal[$n['cluster']] = true;
+            }
+        }
+        foreach ($nodes as $id => $n) {
+            if (! $n['external'] && $nodes[$id]['group'] === null && isset($adj[$id]) && isset($clusterHasReal[$n['cluster']])) {
+                // Örn. bir müşteri firewall'u Arya DC switch'ine bağlı: Arya kutusuna değil, kendi kutusuna
+                $key = 'kd' . $n['device_id'];
+                $clusterName[$key] = self::shortHost($n['name']) . ($n['location'] !== '' ? ' · ' . $n['location'] : '');
+                $nodes[$id]['group'] = $key;
+                array_unshift($nodes[$id]['groups'], $key);
+            }
+        }
+        foreach ($nodes as $id => $n) {
+            if (! $n['external'] && $nodes[$id]['group'] === null) {
+                $key = isset($adj[$id]) ? 'k' . $n['cluster'] : ($nodes[$id]['groups'][0] ?? 'g0');
+                $nodes[$id]['group'] = $key;
+                if (! in_array($key, $nodes[$id]['groups'], true)) {
+                    array_unshift($nodes[$id]['groups'], $key);
+                }
             }
         }
         foreach ($nodes as $id => $n) {
             if ($n['external']) {
-                $nodes[$id]['groups'] = ['g0'];
-                foreach ($edges as $e) {
-                    if ($e['source'] === $id || $e['target'] === $id) {
-                        $other = $e['source'] === $id ? $e['target'] : $e['source'];
-                        $nodes[$id]['groups'] = [$nodes[$other]['group'] ?? 'g0'];
+                $g = 'g0';
+                foreach ($adj[$id] ?? [] as $o) {
+                    if (! $nodes[$o]['external']) {
+                        $g = $nodes[$o]['group'];
                         break;
                     }
                 }
-                $nodes[$id]['group'] = $nodes[$id]['groups'][0];
+                $nodes[$id]['groups'] = [$g];
+                $nodes[$id]['group'] = $g;
             }
         }
 
@@ -472,8 +581,12 @@ final class GraphAssembler
         foreach ($nodes as $n) {
             foreach ($n['groups'] as $g) {
                 if (! isset($out[$g])) {
-                    $gid = (int) substr($g, 1);
-                    $out[$g] = ['id' => $g, 'name' => $gid === 0 ? 'Grupsuz' : $groupNames[$gid], 'devices' => 0, 'problems' => 0, 'ignored' => $gid !== 0 && (bool) $isIgnored($gid)];
+                    if ($g[0] === 'k') {
+                        $out[$g] = ['id' => $g, 'name' => $clusterName[$g] ?? $g, 'devices' => 0, 'problems' => 0, 'ignored' => false, 'auto' => true];
+                    } else {
+                        $gid = (int) substr($g, 1);
+                        $out[$g] = ['id' => $g, 'name' => $gid === 0 ? 'Grupsuz' : $groupNames[$gid], 'devices' => 0, 'problems' => 0, 'ignored' => $gid !== 0 && (bool) $isIgnored($gid)];
+                    }
                 }
                 if (! $n['external']) {
                     $out[$g]['devices']++;
@@ -488,7 +601,7 @@ final class GraphAssembler
                 $out[$nodes[$e['source']]['group']]['problems']++;
             }
         }
-        uasort($out, fn ($x, $y) => [$x['id'] === 'g0', -$x['devices'], $x['name']] <=> [$y['id'] === 'g0', -$y['devices'], $y['name']]);
+        uasort($out, fn ($x, $y) => [$x['id'] === 'g0', ! empty($x['ignored']), -$x['devices'], $x['name']] <=> [$y['id'] === 'g0', ! empty($y['ignored']), -$y['devices'], $y['name']]);
 
         return array_values($out);
     }
@@ -663,11 +776,14 @@ final class GraphAssembler
         if ($type === 'wireless' || preg_match('~(^|[^a-z])(ap|unifi|aironet|aruba-?instant|cambium)~', $os . ' ' . $hw)) {
             return 'ap';
         }
-        if ($type === 'storage' || preg_match('~(netapp|ontap|dell-?emc|powerstore|unity|3par|primera|nimble|purestorage|synology|qnap|brocade|fabricos)~', $os . ' ' . $hw)) {
+        if ($type === 'storage' || preg_match('~(netapp|ontap|dell-?emc|powerstore|unity|3par|primera|nimble|purestorage|synology|qnap|brocade|fabricos|truenas|freenas|ceph|msa|eternus)~', $os . ' ' . $hw)) {
             return 'storage';
         }
-        if (in_array($os, ['vmware', 'esxi', 'vcenter', 'proxmox', 'xenserver', 'hyperv', 'nutanix'], true) || preg_match('~(esxi|vmware esx)~', $hw)) {
+        if (preg_match('~(vmware|esxi|vcenter|proxmox|pve|xenserver|xcp|hyperv|hyper-v|nutanix|ahv)~', $os) || preg_match('~(esxi|vmware esx)~', $hw)) {
             return 'hypervisor';
+        }
+        if (preg_match('~(ilo|idrac|drac|ipmi|xcc|imm|cimc|bmc|ibmc)~', $os)) {
+            return 'server'; // sunucunun yönetim kartı
         }
         if ($type === 'server' || in_array($os, ['linux', 'windows', 'freebsd', 'solaris', 'ibmi'], true)) {
             return 'server';
@@ -712,19 +828,25 @@ final class GraphAssembler
             || preg_match('~(^|[-_.])(pe|ce|bras|bng)\d*([-_.]|$)~', $h)) {
             return 'cloud';
         }
-        if (preg_match('~(fortigate|fortinet|palo ?alto|pan-os|asa|firepower|firewall|srx|checkpoint|sophos|pfsense)~', $p . ' ' . $h)) {
+        if (preg_match('~(fortigate|fortinet|palo ?alto|pan-os|\basa\b|firepower|firewall|\bsrx|checkpoint|sophos|pfsense)~', $p . ' ' . $h) || preg_match('~(^|[-_.])fw\d*([-_.]|$)~', $h)) {
             return 'firewall';
         }
-        if (preg_match('~(vmware|esx|vmnic|proxmox|hyper-v)~', $p . ' ' . $port . ' ' . $h)) {
+        if (preg_match('~(isr software|\bisr\d|asr\d|c8\d\d software|routeros|mikrotik)~', $p)) {
+            return 'router';
+        }
+        if (preg_match('~(vmware|esxi|vmnic|proxmox|hyper-v)~', $p . ' ' . $port . ' ' . $h)) {
             return 'hypervisor';
         }
-        if (preg_match('~(linux|windows|server|ubuntu|debian|centos|red hat)~', $p)) {
+        if (preg_match('~(linux|windows|server|ubuntu|debian|centos|red hat|proliant|poweredge)~', $p . ' ' . $h)) {
             return 'server';
+        }
+        if (preg_match('~(^cpe[.\-_]|mikrotik|routeros|bridge-net|ether\d)~', $h . ' ' . $p . ' ' . strtolower($port))) {
+            return 'router';
         }
         if (preg_match('~(access ?point|aironet|unifi ?ap|aruba ap|cambium|(^|[-_ ])ap\d*($|[-_ ]))~i', $p . ' ' . $hostname) || preg_match('~AP\d*$~', $hostname)) {
             return 'ap';
         }
-        if (preg_match('~(juniper mx|asr\d|isr\d|router|mikrotik|routeros|huawei ne|nokia 7750|vyos|c8\d\d|c19\d\d|c29\d\d|c39\d\d|c11\d\d)~', $p . ' ' . $h)) {
+        if (preg_match('~(juniper mx|asr\d|isr\d|router|huawei ne|nokia 7750|vyos|c8\d\d|c19\d\d|c29\d\d|c39\d\d|c11\d\d)~', $p . ' ' . $h)) {
             return 'router';
         }
         if (preg_match('~(ipecs|emg\d|pbx|santral|avaya|mitel|3cx|grandstream|ip ?phone|polycom|yealink|printer|camera|nvr|dvr|ups)~', $p . ' ' . $h)) {
@@ -794,6 +916,72 @@ final class GraphAssembler
             || (bool) preg_match('~^(po|port-channel|bond|ae|lag|trk|bridge-aggregation|eth-trunk)~i', (string) ($port['name'] ?? ''));
     }
 
+    /** Pharus'ta olmayan komşunun katmanı: yalnızca ISP/operatör en üstte, diğerleri tipine göre */
+    public static function externalLayer(string $kind): string
+    {
+        return match ($kind) {
+            'cloud' => 'External',
+            'firewall' => 'Firewall',
+            'router' => 'Edge',
+            'server', 'hypervisor', 'storage' => 'Server',
+            default => 'Access',
+        };
+    }
+
+    public static function shortHost(string $name): string
+    {
+        return filter_var($name, FILTER_VALIDATE_IP) || ! str_contains($name, '.') ? $name : (explode('.', $name)[0] ?: $name);
+    }
+
+    public static function isMac(string $s): bool
+    {
+        return (bool) preg_match('~^([0-9a-f]{2}[:.-]?){5}[0-9a-f]{2}$~i', trim($s));
+    }
+
+    /** LLDP sistem açıklamasından ya da cihazın OS/donanım bilgisinden üretici */
+    public static function vendorOf(string $text): ?string
+    {
+        $t = strtolower($text);
+        $map = [
+            'arista' => '~(arista|\beos\b|arista_eos|dcs-)~',
+            'fortinet' => '~(fortigate|fortinet|fortios|fortiwifi|fortiswitch|fortiadc|fortiweb)~',
+            'hp' => '~(procurve|hewlett|\bhpe?\b|aruba|arubaos|comware|j9\d{3}|jl\d{3}|jh\d{3}|\b2530|\b2930|\b1920|\b1930|\b5130|officeconnect)~',
+            'cisco' => '~(cisco|\bios\b|iosxe|ios-xe|nxos|nx-os|iosxr|catalyst|nexus)~',
+            'juniper' => '~(juniper|junos|\bqfx|\bex\d{4}|\bsrx)~',
+            'huawei' => '~(huawei|\bvrp\b)~',
+            'ruijie' => '~(ruijie|rgos)~',
+            'mikrotik' => '~(mikrotik|routeros)~',
+            'dell' => '~(dell|force10|\bdnos|ftos|powerconnect)~',
+            'ubiquiti' => '~(ubiquiti|unifi|edgeswitch|edgeos)~',
+            'vmware' => '~(vmware|esxi)~',
+        ];
+        $found = null;
+        foreach ($map as $v => $re) {
+            if (preg_match($re, $t)) {
+                if ($found !== null && $found !== $v) {
+                    return null; // birden çok üretici geçiyorsa karar verme
+                }
+                $found = $v;
+            }
+        }
+
+        return $found;
+    }
+
+    /** Uzun sistem açıklamasını panelde okunur hâle getir */
+    public static function shortDescr(string $d): string
+    {
+        $d = trim(preg_replace('~\s+~', ' ', $d) ?? '');
+        if (preg_match('~Arista Networks EOS version (\S+) running on an Arista Networks (\S+)~i', $d, $m)) {
+            return 'Arista ' . $m[2] . ' · EOS ' . $m[1];
+        }
+        if (preg_match('~^(HP|HPE|Aruba)\s+(J[A-Z0-9]+\s+[^,]+)~i', $d, $m)) {
+            return trim($m[1] . ' ' . $m[2]);
+        }
+
+        return mb_strlen($d) > 90 ? mb_substr($d, 0, 88) . '…' : $d;
+    }
+
     public const MEDIA_LABELS = [
         'fiber_sm' => 'Fiber SM', 'fiber_mm' => 'Fiber MM', 'fiber' => 'Fiber', 'dac' => 'DAC', 'copper' => 'Bakır',
         'wireless' => 'Kablosuz', 'virtual' => 'Sanal', 'l3' => 'ARP/MAC', 'unknown' => '',
@@ -807,7 +995,7 @@ final class GraphAssembler
      * @param  array<string, mixed>|null  $b
      * @return array{type: string, guess: bool, xcvr: string}
      */
-    public static function linkMedia(?array $a, ?array $b, int $speed): array
+    public static function linkMedia(?array $a, ?array $b, int $speed, string $remoteName = ''): array
     {
         foreach ([$a, $b] as $p) {
             if ($p && ! empty($p['xcvr'])) {
@@ -836,7 +1024,9 @@ final class GraphAssembler
         if (str_contains($types, 'ieee80211') || preg_match('~(wlan|radio|wifi|ath\d|wl\d)~', $names)) {
             return ['type' => 'wireless', 'guess' => false, 'xcvr' => ''];
         }
-        if (preg_match('~(tunnel|propVirtual|l2vlan|l3ipvlan|softwareLoopback)~', $types) || preg_match('~(^|\s)(tun|tunnel|ipsec|gre|vti|vlan)~', $names)) {
+        $virtual = fn (?array $p) => $p !== null && (preg_match('~(tunnel|propVirtual|l2vlan|l3ipvlan|softwareLoopback)~', (string) ($p['type'] ?? '')) || preg_match('~^(tun|tunnel|ipsec|gre|vti|vlan|mgmt-vlan)~i', (string) ($p['name'] ?? '')));
+        $remotePhysical = $b === null && preg_match('~^(gi|te|fa|eth|et|ge|xe|port|hu|fo|tw|\d)~i', trim($remoteName));
+        if ($virtual($a) && ($b === null ? ! $remotePhysical : $virtual($b))) {
             return ['type' => 'virtual', 'guess' => false, 'xcvr' => ''];
         }
         if ($speed >= 10_000_000_000 || preg_match('~(^|\s)(te|tengig|twe|twentyfive|fo|forty|hu|hundred|xe-|et-|sfp)~', $names)) {

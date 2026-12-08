@@ -105,7 +105,7 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('Edge', $layers['arya-ext-sw01']);
         $this->assertSame('OOB', $layers['arya-drc-oobsw']);
         $this->assertSame('Cloud', $layers['cloud-bb-sw01']);
-        $this->assertSame('External', $layers['isp-pe-router']);
+        $this->assertSame('External', $layers['isp-pe-router'], 'ISP en üstte');
     }
 
     public function testDeviceKindsForIcons(): void
@@ -340,13 +340,26 @@ final class GraphAssemblerTest extends TestCase
         $this->assertNull($this->edge($g, 'd1', 'd2'), 'farklı müşteri grubundaki firewall\'a bağlanmamalı');
         $e = $this->edge($g, 'd1', 'd3');
         $this->assertNotNull($e);
-        $this->assertTrue($e['by_name']);
+        $this->assertSame('name', $e['by_name']);
         $this->assertSame(1, $e['count'], 'port99 kaydı yanlış porta bağlanmamalı');
         $this->assertNull($this->edge($g, 'd1', 'd4'));
         $this->assertNull($this->edge($g, 'd1', 'd5'));
         $ext = array_column(array_filter($g['nodes'], fn ($n) => $n['external']), 'name');
         sort($ext);
         $this->assertSame(['172.16.254.1', 'FGT60F-ILKEM', 'FortiGate-60F', 'ilkem-60f.ilkempetrol.com.tr', 'kat-sw'], $ext);
+    }
+
+    public function testServerNicMatchedByMacIgnoringIlo(): void
+    {
+        $devices = [$this->device(1, 'bb-sw', 'X'), $this->device(2, 'esx01', 'X', ['os' => 'vmware-esxi', 'type' => 'server']), $this->device(3, 'esx01-ilo', 'X', ['os' => 'hpe-ilo', 'type' => 'server'])];
+        $ports = [1 => $this->port(1, 1, 'Ethernet1/1', 100_000_000_000)];
+        $mac = ['9440c9c3c192' => [['device_id' => 2, 'port_id' => 50, 'name' => 'vmnic4'], ['device_id' => 3, 'port_id' => 60, 'name' => 'NIC 1']]];
+        $links = [$this->link(1, 1, null, 0, 'HPE ProLiant Server', '94:40:c9:c3:c1:92', '')];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, [], [], [], [], [], $mac);
+        $e = $this->edge($g, 'd1', 'd2');
+        $this->assertNotNull($e, 'ESXi NIC MAC ile esx01e bağlanmalı, iLO değil');
+        $this->assertSame('vmnic4', $e['source'] === 'd1' ? $e['members'][0]['remote_port'] : $e['members'][0]['local_port']);
+        $this->assertSame(0, $g['summary']['external']);
     }
 
     public function testInvalidRulesAreIgnoredAndSpeedLabels(): void

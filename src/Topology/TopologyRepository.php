@@ -153,9 +153,14 @@ final class TopologyRepository
 
         // Adla eşleştirmeyi doğrulamak için cihazların port adları
         $portNames = [];
+        $macIndex = [];
         foreach (array_chunk($deviceIds, 500) as $chunk) {
-            DB::table('ports')->whereIn('device_id', $chunk)->where('deleted', 0)->get(['device_id', 'ifName', 'ifDescr'])
-                ->each(function ($p) use (&$portNames): void {
+            DB::table('ports')->whereIn('device_id', $chunk)->where('deleted', 0)->get(['port_id', 'device_id', 'ifName', 'ifDescr', 'ifPhysAddress'])
+                ->each(function ($p) use (&$portNames, &$macIndex): void {
+                    $mac = strtolower(preg_replace('~[^0-9a-fA-F]~', '', (string) $p->ifPhysAddress) ?? '');
+                    if (strlen($mac) === 12 && $mac !== '000000000000' && $mac !== 'ffffffffffff') {
+                        $macIndex[$mac][] = ['device_id' => (int) $p->device_id, 'port_id' => (int) $p->port_id, 'name' => (string) ($p->ifName ?: $p->ifDescr)];
+                    }
                     foreach ([$p->ifName, $p->ifDescr] as $n) {
                         if ($n !== null && $n !== '') {
                             $portNames[(int) $p->device_id][mb_strtolower((string) $n)] = true;
@@ -181,7 +186,7 @@ final class TopologyRepository
             'icon' => asset($d->icon),
         ])->all();
 
-        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts, $groupNames, $deviceGroups, $portNames);
+        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts, $groupNames, $deviceGroups, $portNames, $macIndex);
         $graph['sources'] = $this->config->includeMac() ? ['LLDP/CDP', 'ARP/MAC'] : ['LLDP/CDP'];
 
         return $graph;

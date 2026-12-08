@@ -161,10 +161,32 @@
         var present = {};
         Object.keys(vis.nodes).forEach(function (n) { present[vis.nodes[n]._g] = 1; });
         var sites = groupList().map(function (s) { return s.id; }).filter(function (id) { return present[id]; });
+        // Birbirine bağlı grupları yan yana diz: en büyük grup önce, sonra en çok bağlantısı olanlar
+        var gsize = {}, glink = {};
+        Object.keys(vis.nodes).forEach(function (id) { var g = vis.nodes[id]._g; gsize[g] = (gsize[g] || 0) + 1; });
+        vis.edges.forEach(function (e) {
+            var a = vis.nodes[e.source]._g, b = vis.nodes[e.target]._g;
+            if (a === b) { return; }
+            glink[a] = glink[a] || {}; glink[b] = glink[b] || {};
+            glink[a][b] = (glink[a][b] || 0) + 1; glink[b][a] = (glink[b][a] || 0) + 1;
+        });
+        var rest = sites.slice().sort(function (a, b) { return (gsize[b] || 0) - (gsize[a] || 0); });
         if (S.ego && nodeById(S.ego)) { // merkez cihazın grubu önce
             var cg = nodeById(S.ego)._g;
-            sites = [cg].concat(sites.filter(function (x) { return x !== cg; }));
+            rest = [cg].concat(rest.filter(function (x) { return x !== cg; }));
         }
+        var ordered = [];
+        while (rest.length) {
+            var best = 0, bestScore = -1;
+            rest.forEach(function (g, i) {
+                var sc = 0;
+                ordered.forEach(function (o, k) { sc += ((glink[g] || {})[o] || 0) * (1 + k / 100); });
+                if (sc > bestScore || (sc === bestScore && (gsize[g] || 0) > (gsize[rest[best]] || 0))) { best = i; bestScore = sc; }
+            });
+            if (!ordered.length) { best = 0; }
+            ordered.push(rest.splice(best, 1)[0]);
+        }
+        sites = ordered;
         var adj = {};
         vis.edges.forEach(function (e) {
             (adj[e.source] = adj[e.source] || []).push(e.target);
@@ -647,7 +669,8 @@
         h += '<dl class="pt-dl"><dt>Toplam hız</dt><dd>' + esc(e.speed_label) + '</dd><dt>Doluluk</dt><dd>' + pct(e.util) + '</dd>' +
             '<dt>Üyeler</dt><dd>' + e.up_count + ' / ' + e.count + ' up</dd>' +
             (e.media_label ? '<dt>Kablo</dt><dd>' + esc(e.media_label) + (e.media_guess ? ' <span class="pt-muted">(SFP bilgisi yok, hız ve port adından tahmin)</span>' : '') + '</dd>' : '') +
-            (e.by_name ? '<dt>Eşleştirme</dt><dd>LibreNMS bu komşuyu eşleştirmemişti; LLDP adı tek cihaza denk geldiği, uzak port o cihazda bulunduğu ve cihaz grupları uyuştuğu için bağlandı.</dd>' : '') +
+            (e.by_name === 'mac' ? '<dt>Eşleştirme</dt><dd>LLDP komşusu port olarak NIC MAC adresi bildirdi; bu MAC Pharus\'taki cihazın portuyla birebir eşleşti.</dd>' : '') +
+            (e.by_name === 'name' ? '<dt>Eşleştirme</dt><dd>LibreNMS bu komşuyu eşleştirmemişti; LLDP adı tek cihaza denk geldiği, uzak port o cihazda bulunduğu ve cihaz grupları uyuştuğu için bağlandı.</dd>' : '') +
             (e.l3 ? '<dt>Kaynak</dt><dd>ARP/MAC eşleşmesi (LLDP/CDP yok, fiziksel kablo olmayabilir)</dd>' : '') + '</dl>';
         h += '<h3>Fiziksel linkler</h3><table class="pt-table"><thead><tr><th>' + esc(a.name) + '</th><th>' + esc(b.name) + '</th><th>Kablo</th><th>Hız</th><th>Doluluk</th></tr></thead><tbody>';
         e.members.forEach(function (m) {
