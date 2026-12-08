@@ -19,7 +19,14 @@ Eklenti üç ekran getirir:
 - **Cihaz sayfasında "Komşular" kartı**: Cihazın küçük komşuluk haritası ile yerel port, komşu, uzak port, hız ve doluluk tablosu. LLDP/CDP komşusu olmayan cihazlarda kart görünmez.
 - **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tam ekran, koyu, 30 saniyede bir yenilenen özet. Üstte büyük sayılar (up cihaz, kritik alarm, uyarı, sorunlu link) yer alır. Altında site sağlık kartları ve aktif sorun listesi bulunur. SSL sertifikası gibi düşük öncelikli alarmlar listede gizlenir, yalnızca sayıları gösterilir.
 
-Eklenti LibreNMS tablolarına yazmaz, yalnızca okur. Veriyi şu tablolardan alır: `links` (LLDP/CDP), `ports`, `ports_stack`, `devices`, `locations`, `alerts` ve `alert_rules`. Kullanıcı yalnızca yetkisi olan cihazları görür. Elle kaydedilen yerleşim `storage/app/pharus-topology/` altında JSON olarak tutulur.
+Eklenti dependency map'i (elle girilen parent/child ilişkileri) kullanmaz. Kablolamayı LibreNMS network map'iyle aynı kaynaklardan otomatik çıkarır:
+
+- **LLDP/CDP** (`links` tablosu): Fiziksel kablo ve uç portlar.
+- **ARP/MAC eşleşmesi** (`ipv4_mac` ve `ipv4_addresses`): LLDP konuşmayan cihazları (ör. FortiGate) da bağlar. Haritada "L3" etiketli, noktalı çizgiyle gösterilir. Aynı cihaz çifti arasında LLDP/CDP kablosu varsa ARP/MAC bağlantısı ayrıca çizilmez.
+
+Hangi kaynakların kullanılacağı varsayılan olarak LibreNMS'in `network_map_items` ayarını izler (varsayılanı `xdp` + `mac`). Ayar ekranından değiştirilebilir.
+
+Eklenti LibreNMS tablolarına yazmaz, yalnızca okur. Kullandığı tablolar: `links`, `ipv4_mac`, `ipv4_addresses`, `ports`, `ports_stack`, `devices`, `locations`, `alerts` ve `alert_rules`. Kullanıcı yalnızca yetkisi olan cihazları görür. Elle kaydedilen yerleşim `storage/app/pharus-topology/` altında JSON olarak tutulur.
 
 ## Gereksinimler
 
@@ -95,6 +102,7 @@ Ayarlar **Plugins › Plugin Admin › pharus-topology** ekranındadır.
 |---|---|
 | Katman kuralları | Her satır `regex => Katman` biçimindedir. Kurallar cihaz adı ve hostname üzerinde denenir; ilk eşleşen kazanır. Firewall tipindeki cihazlar kurallardan önce Firewall katmanına gider. Varsayılan kurallar Arya'nın adlandırmasına göre yazılmıştır (`-ext-`, `-bb-`, `cloud-`, `oob`, `esx`). |
 | Site birleştirme | Lokasyonlar haritada site kutusu olur. Büyük/küçük harf, boşluk ve tire farkı zaten tek sitede toplanır. Farklı yazılışlar burada eşlenir, örneğin `Vaul-TR => Vault-TR`. |
+| Bağlantı kaynakları | LibreNMS network map ile aynı (varsayılan), LLDP/CDP + ARP/MAC ya da yalnızca LLDP/CDP. |
 | Doluluk eşikleri | Varsayılan değerler %70 uyarı ve %90 kritiktir. Doluluk, linkin up olan üyelerinde giriş ve çıkış hızlarından büyük olanın toplam hıza oranıdır. |
 | Dış komşular | Pharus'ta izlenmeyen LLDP/CDP komşuları (ISP PE'leri gibi) kesik çerçeveli kutu olarak gösterilir. IP telefon, yazıcı ve kamera gibi uç cihazlar regex ile gizlenir. |
 | NOC | Yenileme süresi ve listede gizlenecek alarm kuralları (regex). |

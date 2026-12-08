@@ -56,6 +56,7 @@ final class Config
             'layer_rules' => self::DEFAULT_LAYER_RULES,
             'site_aliases' => self::DEFAULT_SITE_ALIASES,
             'show_external' => '1',
+            'link_sources' => 'auto',
             'external_ignore' => self::DEFAULT_EXTERNAL_IGNORE,
             'util_warn' => '70',
             'util_crit' => '90',
@@ -79,6 +80,26 @@ final class Config
     public function showExternal(): bool
     {
         return (string) $this->values['show_external'] === '1';
+    }
+
+    /**
+     * ARP/MAC tabanlı bağlantılar da çizilsin mi?
+     * auto: LibreNMS'in network_map_items ayarını izler (varsayılanı xdp + mac), xdp: yalnızca LLDP/CDP, xdp_mac: ikisi.
+     */
+    public function includeMac(): bool
+    {
+        $mode = (string) $this->values['link_sources'];
+        if ($mode === 'xdp') {
+            return false;
+        }
+        if ($mode === 'xdp_mac') {
+            return true;
+        }
+        $items = class_exists(\App\Facades\LibrenmsConfig::class)
+            ? \App\Facades\LibrenmsConfig::get('network_map_items', ['xdp', 'mac'])
+            : ['xdp', 'mac'];
+
+        return in_array('mac', (array) $items, true);
     }
 
     public function utilWarn(): float

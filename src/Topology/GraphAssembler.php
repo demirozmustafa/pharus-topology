@@ -69,8 +69,10 @@ final class GraphAssembler
         $seenPortPairs = [];
         $seenLocalPorts = [];
 
-        // Önce iki ucu da bilinen linkler, sonra eksik olanlar (tekrarları elemek için)
-        usort($links, fn ($a, $b) => (int) empty($a['remote_port_id']) <=> (int) empty($b['remote_port_id']));
+        // Sıra: LLDP/CDP (iki ucu bilinen) → LLDP/CDP (eksik uç) → ARP/MAC; tekrarlar ilk görülende kalır
+        $rank = fn (array $l) => (strtolower((string) ($l['protocol'] ?? '')) === 'mac' ? 2 : 0) + (empty($l['remote_port_id']) ? 1 : 0);
+        usort($links, fn ($a, $b) => $rank($a) <=> $rank($b));
+        $xdpPairs = [];
 
         foreach ($links as $l) {
             $lp = (int) $l['local_port_id'];
@@ -82,9 +84,17 @@ final class GraphAssembler
                 continue;
             }
 
+            $isMac = strtolower((string) ($l['protocol'] ?? '')) === 'mac';
             if ($rd > 0) {
                 if ($rd === $ld || ! isset($nodes['d' . $rd])) {
                     continue;
+                }
+                $devPair = min($ld, $rd) . '-' . max($ld, $rd);
+                if ($isMac && isset($xdpPairs[$devPair])) {
+                    continue; // LLDP/CDP kablosu zaten var; L3 komşuluğu ayrıca çizme
+                }
+                if (! $isMac) {
+                    $xdpPairs[$devPair] = true;
                 }
                 if ($rp > 0) {
                     $pp = min($lp, $rp) . '-' . max($lp, $rp);
@@ -150,7 +160,8 @@ final class GraphAssembler
                 'in_rate' => (float) ($localPort['in_rate'] ?? 0),
                 'out_rate' => (float) ($localPort['out_rate'] ?? 0),
                 'up' => $this->portUp($localPort) && ($remotePort === null || $this->portUp($remotePort)),
-                'protocol' => strtoupper((string) ($l['protocol'] ?? '')),
+                'protocol' => $isMac ? 'ARP/MAC' : strtoupper((string) ($l['protocol'] ?? '')),
+                'mac' => $isMac,
                 'local_parent' => isset($parentOf[$lp]) ? ($ports[$parentOf[$lp]]['name'] ?? null) : null,
                 'remote_parent' => ($rp > 0 && isset($parentOf[$rp])) ? ($ports[$parentOf[$rp]]['name'] ?? null) : null,
                 'local_alias' => (string) ($localPort['alias'] ?? ''),
@@ -216,6 +227,11 @@ final class GraphAssembler
      */
     private function edge(string $a, string $b, array $list, array $nodes): array
     {
+        // ARP/MAC eşleşmesinde aynı cihaz çifti için birden çok VLAN arayüzü olabilir; tek L3 komşuluğu olarak say
+        $l3Only = count(array_filter($list, fn ($m) => ! empty($m['mac']))) === count($list);
+        if ($l3Only) {
+            $list = [$list[0]];
+        }
         $count = count($list);
         $upCount = count(array_filter($list, fn ($m) => $m['up']));
         $speed = array_sum(array_column($list, 'speed'));
@@ -223,7 +239,7 @@ final class GraphAssembler
         $upSpeed = array_sum(array_column($upList, 'speed'));
         $in = array_sum(array_column($upList, 'in_rate'));
         $out = array_sum(array_column($upList, 'out_rate'));
-        $util = $upSpeed > 0 ? round(max($in, $out) * 8 / $upSpeed * 100, 1) : null;
+        $util = ! $l3Only && $upSpeed > 0 ? round(max($in, $out) * 8 / $upSpeed * 100, 1) : null;
 
         $sourceDown = $nodes[$a]['status'] === 'down';
         $targetDown = $nodes[$b]['status'] === 'down';
@@ -247,6 +263,9 @@ final class GraphAssembler
         } elseif ($count > 1) {
             $bundle = $count . ' link';
         }
+        if ($l3Only) {
+            $bundle = null;
+        }
 
         $isOob = $nodes[$a]['layer'] === 'OOB' || $nodes[$b]['layer'] === 'OOB'
             || count(array_filter($list, fn ($m) => (bool) preg_match('~^(ma|mgmt|management|me0|fxp0)~i', $m['local_port'] . '|' . $m['remote_port']))) === $count;
@@ -258,7 +277,8 @@ final class GraphAssembler
             'count' => $count,
             'up_count' => $upCount,
             'speed' => $speed,
-            'speed_label' => ($count > 1 ? $count . '×' : '') . self::speedLabel($count > 0 ? (int) ($speed / $count) : 0),
+            'speed_label' => $l3Only ? 'L3' : ($count > 1 ? $count . '×' : '') . self::speedLabel($count > 0 ? (int) ($speed / $count) : 0),
+            'l3' => $l3Only,
             'util' => $util,
             'state' => $state,
             'bundle' => $bundle,
@@ -272,7 +292,7 @@ final class GraphAssembler
                 'remote_port_id' => $m['remote_port_id'],
                 'speed' => $m['speed'],
                 'speed_label' => self::speedLabel($m['speed']),
-                'util' => $m['speed'] > 0 && $m['up'] ? round(max($m['in_rate'], $m['out_rate']) * 8 / $m['speed'] * 100, 1) : null,
+                'util' => empty($m['mac']) && $m['speed'] > 0 && $m['up'] ? round(max($m['in_rate'], $m['out_rate']) * 8 / $m['speed'] * 100, 1) : null,
                 'up' => $m['up'],
                 'protocol' => $m['protocol'],
             ], $list),

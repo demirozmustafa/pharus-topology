@@ -52,6 +52,11 @@ final class TopologyRepository
             ->map(fn ($l) => (array) $l)
             ->all();
 
+        // Network map ile aynı kaynaklar: LLDP/CDP (xdp) + ayarlıysa ARP/MAC eşleşmesi (mac)
+        if ($this->config->includeMac() && $deviceIds) {
+            $links = array_merge($links, $this->macLinks($deviceIds));
+        }
+
         $portIds = [];
         foreach ($links as $l) {
             $portIds[(int) $l['local_port_id']] = true;
@@ -129,7 +134,51 @@ final class TopologyRepository
             'icon' => asset($d->icon),
         ])->all();
 
-        return (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts);
+        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts);
+        $graph['sources'] = $this->config->includeMac() ? ['LLDP/CDP', 'ARP/MAC'] : ['LLDP/CDP'];
+
+        return $graph;
+    }
+
+    /**
+     * LibreNMS network map'teki "mac" bağlantılarıyla aynı mantık (Port::macLinkedPorts):
+     * bir portun ARP tablosundaki IP, başka bir cihazın aynı MAC'e sahip portundaki IP ise iki port komşudur.
+     *
+     * @param  list<int>  $deviceIds
+     * @return list<array<string, mixed>>
+     */
+    private function macLinks(array $deviceIds): array
+    {
+        $rows = [];
+        foreach (array_chunk($deviceIds, 2000) as $chunk) {
+            DB::table('ipv4_mac as m')
+                ->join('ports as lp', 'lp.port_id', '=', 'm.port_id')
+                ->join('ports as rp', 'rp.ifPhysAddress', '=', 'm.mac_address')
+                ->join('ipv4_addresses as a', function ($j): void {
+                    $j->on('a.ipv4_address', '=', 'm.ipv4_address')->on('a.port_id', '=', 'rp.port_id');
+                })
+                ->whereNotIn('m.mac_address', ['000000000000', 'ffffffffffff'])
+                ->whereIn('lp.device_id', $chunk)
+                ->whereIn('rp.device_id', $deviceIds)
+                ->whereColumn('lp.device_id', '!=', 'rp.device_id')
+                ->distinct()
+                ->get(['m.port_id as local_port_id', 'lp.device_id as local_device_id', 'rp.port_id as remote_port_id', 'rp.device_id as remote_device_id'])
+                ->each(function ($r) use (&$rows): void {
+                    $rows[] = [
+                        'local_port_id' => (int) $r->local_port_id,
+                        'local_device_id' => (int) $r->local_device_id,
+                        'remote_port_id' => (int) $r->remote_port_id,
+                        'remote_device_id' => (int) $r->remote_device_id,
+                        'remote_hostname' => '',
+                        'remote_port' => '',
+                        'remote_platform' => '',
+                        'remote_version' => '',
+                        'protocol' => 'mac',
+                    ];
+                });
+        }
+
+        return $rows;
     }
 
     /**

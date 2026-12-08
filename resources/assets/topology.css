@@ -66,6 +66,7 @@
 .lg-down { border-top: 3px dashed var(--crit); }
 .lg-degr { border-top: 3px dashed var(--warn); }
 .lg-site { border-top: 2px dashed var(--accent2); }
+.lg-l3 { border-top: 2px dashed #8FA3C0; }
 .lg-oob { border-top: 2px dotted var(--dim); }
 .lg-ext { border-top: 2px dashed #6E7D96; }
 .pt-hint { color: var(--muted); }

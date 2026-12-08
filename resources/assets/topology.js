@@ -209,6 +209,7 @@
         if (e.oob) { c.push('oob'); }
         if (e.external) { c.push('ext'); }
         if (e.inter_site) { c.push('intersite'); }
+        if (e.l3) { c.push('l3'); }
         if (e.count > 1) { c.push('bundle'); }
         var a = nodeById(e.source), b = nodeById(e.target);
         if (S.view !== 'free' && a && b && a.layer === b.layer && a.site === b.site) { c.push('samerow'); }
@@ -271,6 +272,7 @@
         { selector: 'edge.samerow', style: { 'curve-style': 'unbundled-bezier', 'control-point-distances': [-52], 'control-point-weights': [0.5] } },
         { selector: 'edge.intersite', style: { 'line-color': C.site, 'line-style': 'dashed', 'line-dash-pattern': [10, 6], 'color': '#8FCDF2' } },
         { selector: 'edge.ext', style: { 'line-color': C.ext, 'line-style': 'dashed', 'line-dash-pattern': [6, 6] } },
+        { selector: 'edge.l3', style: { 'line-color': '#8FA3C0', 'line-style': 'dashed', 'line-dash-pattern': [2, 5], 'width': 2 } },
         { selector: 'edge.oob', style: { 'line-color': C.dim, 'line-style': 'dotted', 'width': 1.5 } },
         { selector: 'edge.st-warning', style: { 'line-color': C.warn, 'line-style': 'solid', 'color': '#FFD49A', 'text-border-color': C.warn, 'text-background-color': '#3A2C14' } },
         { selector: 'edge.st-critical', style: { 'line-color': C.crit, 'line-style': 'solid', 'color': '#FFB4B2', 'text-border-color': C.crit, 'text-background-color': '#3A1A1E' } },
@@ -504,7 +506,8 @@
             '<div class="pt-muted">' + esc([e.bundle, e.speed_label, e.inter_site ? 'siteler arası' : '', e.oob ? 'yönetim' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
             '<span class="pt-badge-s st-' + esc(e.state) + '">' + esc(stateText(e.state)) + '</span></div>';
         h += '<dl class="pt-dl"><dt>Toplam hız</dt><dd>' + esc(e.speed_label) + '</dd><dt>Doluluk</dt><dd>' + pct(e.util) + '</dd>' +
-            '<dt>Üyeler</dt><dd>' + e.up_count + ' / ' + e.count + ' up</dd></dl>';
+            '<dt>Üyeler</dt><dd>' + e.up_count + ' / ' + e.count + ' up</dd>' +
+            (e.l3 ? '<dt>Kaynak</dt><dd>ARP/MAC eşleşmesi (LLDP/CDP yok, fiziksel kablo olmayabilir)</dd>' : '') + '</dl>';
         h += '<h3>Fiziksel linkler</h3><table class="pt-table"><thead><tr><th>' + esc(a.name) + '</th><th>' + esc(b.name) + '</th><th>Hız</th><th>Doluluk</th></tr></thead><tbody>';
         e.members.forEach(function (m) {
             var u = m.util == null ? 0 : Math.min(100, m.util);
@@ -539,7 +542,7 @@
     // ---------- Üst bölüm ----------
     function renderChrome() {
         var d = S.data, s = d.summary;
-        $('pt-sub').textContent = 'LLDP / CDP komşulukları · güncellendi ' + timeAgo(d.generated_at) + ' · ' + cfg.refresh + ' sn\'de bir yenilenir';
+        $('pt-sub').textContent = (d.sources || ['LLDP/CDP']).join(' + ') + ' komşulukları · güncellendi ' + timeAgo(d.generated_at) + ' · ' + cfg.refresh + ' sn\'de bir yenilenir';
         document.querySelectorAll('.pt-thr-warn').forEach(function (el) { el.textContent = d.thresholds.warning; });
         document.querySelectorAll('.pt-thr-crit').forEach(function (el) { el.textContent = d.thresholds.critical; });
         var sitesBox = $('pt-sites');

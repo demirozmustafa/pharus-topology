@@ -62,6 +62,7 @@
                 <span><i class="lg lg-down"></i>Down</span>
                 <span><i class="lg lg-degr"></i>Bundle'da üye down</span>
                 <span><i class="lg lg-site"></i>Siteler arası</span>
+                <span><i class="lg lg-l3"></i>ARP/MAC (LLDP yok)</span>
                 <span><i class="lg lg-oob"></i>OOB / yönetim</span>
                 <span><i class="lg lg-ext"></i>Dış komşu</span>
                 <span class="pt-spacer"></span>

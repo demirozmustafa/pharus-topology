@@ -145,6 +145,31 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('down', $g['nodes'][1]['status']);
     }
 
+    public function testMacLinksAddMissingNeighboursButNotDuplicates(): void
+    {
+        $devices = [$this->device(1, 'sw', 'X'), $this->device(2, 'fw', 'X', ['type' => 'firewall', 'os' => 'fortigate']), $this->device(3, 'sw2', 'X')];
+        $ports = [
+            1 => $this->port(1, 1, 'Vlan10', 1_000_000_000), 2 => $this->port(2, 2, 'internal1', 1_000_000_000),
+            3 => $this->port(3, 1, 'Vlan20', 1_000_000_000), 4 => $this->port(4, 2, 'internal2', 1_000_000_000),
+            5 => $this->port(5, 1, 'Ethernet1'), 6 => $this->port(6, 3, 'Ethernet1'), 7 => $this->port(7, 1, 'Vlan30'), 8 => $this->port(8, 3, 'Vlan30'),
+        ];
+        $mac = fn ($lp, $ld, $rp, $rd) => array_merge($this->link($lp, $ld, $rp, $rd), ['protocol' => 'mac']);
+        $links = [
+            $mac(1, 1, 2, 2), $mac(3, 1, 4, 2), $mac(2, 2, 1, 1),   // sw-fw: yalnızca ARP/MAC, iki VLAN
+            $this->link(5, 1, 6, 3), $mac(7, 1, 8, 3),             // sw-sw2: LLDP var, MAC atlanmalı
+        ];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, [], []);
+        $fw = $this->edge($g, 'd1', 'd2');
+        $this->assertNotNull($fw, 'LLDP olmayan firewall ARP/MAC ile bağlanmalı');
+        $this->assertTrue($fw['l3']);
+        $this->assertSame(1, $fw['count']);
+        $this->assertSame('L3', $fw['speed_label']);
+        $this->assertNull($fw['util']);
+        $sw = $this->edge($g, 'd1', 'd3');
+        $this->assertSame(1, $sw['count']);
+        $this->assertSame(false, $sw['l3']);
+    }
+
     public function testInvalidRulesAreIgnoredAndSpeedLabels(): void
     {
         $c = new Config(['layer_rules' => "([ => Core\nfoo => NotALayer\nbar => edge"]);
