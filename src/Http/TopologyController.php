@@ -21,6 +21,7 @@ class TopologyController extends Controller
         'topology.js' => 'application/javascript',
         'topology.css' => 'text/css',
         'noc.js' => 'application/javascript',
+        'editor.js' => 'application/javascript',
         'noc.css' => 'text/css',
         'neighbors.js' => 'application/javascript',
         'icons.js' => 'application/javascript',
@@ -46,7 +47,7 @@ class TopologyController extends Controller
             'canEdit' => Gate::allows('admin'),
             'canMap' => Gate::allows('global-read'),
             'mapId' => (string) $request->query('map', ''),
-            'maps' => array_map(fn ($m) => ['id' => $m['id'], 'name' => $m['name'], 'updated_at' => $m['updated_at'], 'created_by' => $m['created_by'] ?? ''], $this->maps()->all()),
+            'maps' => array_map(fn ($m) => ['id' => $m['id'], 'name' => $m['name'], 'updated_at' => $m['updated_at'], 'created_by' => $m['created_by'] ?? '', 'mode' => $m['mode'] ?? 'auto'], $this->maps()->all()),
             'refresh' => $config->refreshSeconds(),
             'grouping' => $config->defaultGrouping(),
             'focus' => (string) (int) $request->query('device', 0) ?: '',
@@ -127,8 +128,75 @@ class TopologyController extends Controller
             }
         }
 
+        // En yoğun linkler ve cihaz tipi dağılımı (duvar ekranındaki performans bölümleri için)
+        $top = array_values(array_filter($graph['edges'], fn ($e) => $e['util'] !== null && ! $e['oob'] && $e['state'] !== 'down'));
+        usort($top, fn ($a, $b) => $b['util'] <=> $a['util']);
+        $topLinks = array_map(fn ($e) => [
+            'title' => $nodeNames[$e['source']] . ' ↔ ' . $nodeNames[$e['target']],
+            'util' => $e['util'], 'speed' => $e['speed_label'], 'state' => $e['state'], 'media' => $e['media_label'] ?? '',
+            'ports' => $e['count'] > 1 ? ($e['bundle'] ?: $e['count'] . ' link') : (($e['members'][0]['local_port'] ?? '') . ' ↔ ' . ($e['members'][0]['remote_port'] ?? '')),
+        ], array_slice($top, 0, 6));
+        $kinds = [];
+        foreach ($graph['nodes'] as $n) {
+            if ($n['external']) {
+                continue;
+            }
+            $k = $n['kind'] ?: 'generic';
+            $kinds[$k] ??= ['kind' => $k, 'total' => 0, 'down' => 0, 'warn' => 0];
+            $kinds[$k]['total']++;
+            if (in_array($n['status'], ['down', 'critical'], true)) {
+                $kinds[$k]['down']++;
+            } elseif ($n['status'] === 'warning') {
+                $kinds[$k]['warn']++;
+            }
+        }
+        usort($kinds, fn ($a, $b) => $b['total'] <=> $a['total']);
+
+        // Sağlık kutuları: ayarlardaki varsayılan gruplamaya göre (cihaz grubu ya da lokasyon)
+        $useGroups = $this->config()->defaultGrouping() !== 'location';
+        $meta = [];
+        foreach ($useGroups ? ($graph['groups'] ?? []) : $graph['sites'] as $g) {
+            $meta[$g['id']] = ['name' => $g['name'], 'problems' => (int) ($g['problems'] ?? 0)];
+        }
+        $tiles = [];
+        $keyOf = [];
+        foreach ($graph['nodes'] as $n) {
+            if ($n['external']) {
+                continue;
+            }
+            $key = $useGroups ? ($n['groups'][0] ?? 'g0') : $n['site'];
+            $keyOf[$n['id']] = $key;
+            $tiles[$key] ??= ['id' => $key, 'name' => $meta[$key]['name'] ?? ($useGroups ? 'Grupsuz' : 'Lokasyonsuz'), 'devices' => 0, 'down' => 0, 'crit' => 0, 'warn' => 0,
+                'problems' => $meta[$key]['problems'] ?? 0, 'critical' => 0, 'warning' => 0, 'alerts' => []];
+            $tiles[$key]['devices']++;
+            if ($n['status'] === 'down') {
+                $tiles[$key]['down']++;
+            } elseif ($n['status'] === 'critical') {
+                $tiles[$key]['crit']++;
+            } elseif ($n['status'] === 'warning') {
+                $tiles[$key]['warn']++;
+            }
+        }
+        foreach ($alerts as $a) {
+            $key = $keyOf['d' . $a['device_id']] ?? null;
+            if ($a['hidden'] || $key === null) {
+                continue;
+            }
+            if (isset($tiles[$key][$a['severity']])) {
+                $tiles[$key][$a['severity']]++;
+            }
+            if (count($tiles[$key]['alerts']) < 2) {
+                $tiles[$key]['alerts'][] = $a['device'] . ' · ' . $a['rule'];
+            }
+        }
+
         return response()->json([
             'generated_at' => gmdate('c'),
+            'top_links' => $topLinks,
+            'tiles' => array_values($tiles),
+            'tiles_by' => $useGroups ? 'group' : 'location',
+            'kinds' => array_values($kinds),
+            'thresholds' => $graph['thresholds'] ?? ['warning' => 70, 'critical' => 90],
             'summary' => $graph['summary'],
             'sites' => $graph['sites'],
             'alerts' => [
@@ -179,13 +247,15 @@ class TopologyController extends Controller
             'name' => 'required|string|max:120',
             'state' => 'present|array',
             'positions' => 'present|array',
+            'mode' => 'nullable|in:auto,manual',
+            'doc' => 'nullable|array',
         ]);
         if (! empty($v['id'])) {
             $existing = $this->maps()->find($v['id']);
             abort_unless($existing !== null, 404, 'Harita bulunamadı.');
             abort_unless(Gate::allows('admin') || ($existing['created_by'] ?? '') === $request->user()->username, 403, 'Bu haritayı yalnızca oluşturan ya da yönetici değiştirebilir.');
         }
-        $map = $this->maps()->save($v['id'] ?? null, $v['name'], $v['state'], $v['positions'], (string) $request->user()->username);
+        $map = $this->maps()->save($v['id'] ?? null, $v['name'], $v['state'], $v['positions'], (string) $request->user()->username, $v['mode'] ?? 'auto', $v['doc'] ?? null);
 
         return response()->json(['id' => $map['id'], 'name' => $map['name']]);
     }
@@ -216,7 +286,15 @@ class TopologyController extends Controller
     {
         static $v = null;
 
-        return $v ??= substr(md5((string) @filemtime(dirname(__DIR__, 2) . '/resources/assets/topology.js') . (string) @filemtime(dirname(__DIR__, 2) . '/resources/assets/noc.js') . (string) @filemtime(dirname(__DIR__, 2) . '/resources/assets/neighbors.js')), 0, 8);
+        if ($v === null) {
+            $stamp = '';
+            foreach (array_keys(self::ASSETS) as $file) { // tarayıcı önbelleği her güncellemede yenilensin
+                $stamp .= $file . @filemtime(dirname(__DIR__, 2) . '/resources/assets/' . $file);
+            }
+            $v = substr(md5($stamp), 0, 8);
+        }
+
+        return $v;
     }
 
     private function config(): Config

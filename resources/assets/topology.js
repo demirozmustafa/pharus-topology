@@ -9,10 +9,10 @@
     var hasFcose = typeof cytoscapeFcose !== 'undefined';
     if (hasFcose) { cytoscape.use(cytoscapeFcose); }
 
-    var C = { ok: '#4FAF5A', warn: '#F2A93B', crit: '#F0524F', accent: '#3BA3E0', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
+    var C = { ok: '#2E9E4F', warn: '#E8930C', crit: '#DD3B37', accent: '#1787C9', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
     var S = {
         view: 'layered', data: null, cy: null, sitesOff: {}, onlyProblems: false, hideOob: false, hideExternal: false,
-        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'type'; } catch (e) { return 'type'; } })(), showAllSites: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
+        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'type'; } catch (e) { return 'type'; } })(), showAllSites: false, theme: (function () { try { return localStorage.getItem('pt-theme') || 'light'; } catch (e) { return 'light'; } })(), groupFilter: '', dirty: false, selected: null, trace: null, timer: null, firstLoad: true
     };
     var $ = function (id) { return document.getElementById(id); };
     var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -308,8 +308,7 @@
     function vendorIcon(n) { return S.iconStyle === 'vendor' && !n.external && n.icon; }
     function nodeIcon(n) {
         if (vendorIcon(n)) { return n.icon; }
-        var col = n.external ? '#9AA8BF' : n.status === 'down' || n.status === 'critical' ? '#FFB4B2' : n.status === 'warning' ? '#FFD49A' : '#D6E6F5';
-        return window.PharusIcons ? window.PharusIcons.uri(n.kind || 'generic', col) : '';
+        return window.PharusIcons ? window.PharusIcons.uri(n.kind || 'generic', n.external ? 'external' : n.status) : '';
     }
     function nodeLabel(n) { return n.name + (n.ip && n.ip !== n.name ? '\n' + n.ip : ''); }
     function edgeClasses(e) {
@@ -349,63 +348,87 @@
         return els;
     }
 
-    var style = [
-        { selector: 'node', style: {
-            'shape': 'round-rectangle', 'width': 54, 'height': 54, 'background-color': '#13233A',
-            'border-width': 1.5, 'border-color': '#2C4466',
-            'background-image': 'data(icon)', 'background-width': 32, 'background-height': 32, 'background-fit': 'none', 'background-clip': 'none',
-            'label': 'data(label)', 'color': '#E6EDF7', 'font-size': 11, 'font-weight': 600,
-            'font-family': 'Inter, "Segoe UI", system-ui, sans-serif', 'text-wrap': 'wrap', 'text-max-width': 170,
-            'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 7, 'line-height': 1.3,
-            'text-background-color': '#0E1626', 'text-background-opacity': 0.82, 'text-background-padding': 2, 'text-background-shape': 'round-rectangle'
-        } },
-        { selector: 'node.s-warning', style: { 'border-color': C.warn, 'border-width': 2.5 } },
-        { selector: 'node.s-critical', style: { 'border-color': C.crit, 'border-width': 2.5 } },
-        { selector: 'node.s-down', style: { 'border-color': C.crit, 'border-width': 3, 'background-color': '#3A1A1E' } },
-        { selector: 'node.s-maintenance', style: { 'border-color': C.site, 'border-style': 'dashed' } },
-        { selector: 'node.external', style: { 'background-opacity': 0, 'border-width': 1, 'border-style': 'dashed', 'border-color': '#3A4A66', 'background-width': 40, 'background-height': 40, 'color': '#A7B3C7', 'font-weight': 500 } },
-        { selector: 'node.ego', style: { 'border-color': C.accent, 'border-width': 3.5, 'width': 62, 'height': 62, 'background-color': '#17304A' } },
-        { selector: 'node.vendor', style: { 'background-color': '#EEF3F9', 'background-width': 36, 'background-height': 36 } },
-        { selector: 'node.vendor.s-down', style: { 'background-color': '#FCE8E7' } },
-        { selector: 'node.site', style: {
-            'shape': 'round-rectangle', 'background-color': '#1787C9', 'background-opacity': 0.05,
-            'border-width': 1, 'border-style': 'dashed', 'border-color': '#2C3B55', 'padding': 34,
-            'label': 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 26,
-            'color': C.site, 'font-size': 12, 'font-weight': 700, 'text-wrap': 'none', 'line-height': 1
-        } },
-        { selector: 'node:selected', style: { 'border-color': C.accent, 'border-width': 3, 'overlay-color': C.accent, 'overlay-opacity': 0.12, 'overlay-padding': 6 } },
-        { selector: 'node.site:selected', style: { 'border-width': 1, 'overlay-opacity': 0 } },
-        { selector: 'edge', style: {
-            'curve-style': 'bezier', 'width': 'data(w)', 'line-color': C.ok, 'line-cap': 'round',
-            'font-size': 10, 'font-family': '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace', 'color': '#A7B3C7',
-            'text-background-color': '#0B1220', 'text-background-opacity': 1, 'text-background-padding': 3,
-            'text-background-shape': 'round-rectangle', 'text-border-color': '#24324A', 'text-border-width': 1, 'text-border-opacity': 1,
-            'text-rotation': 'none'
-        } },
-        { selector: 'edge.lbl, edge:selected, edge.hover', style: { 'label': 'data(label)' } },
-        { selector: 'edge.samerow', style: { 'curve-style': 'unbundled-bezier', 'control-point-distances': [-52], 'control-point-weights': [0.5] } },
-        { selector: 'edge.intersite', style: { 'line-color': C.site, 'line-style': 'dashed', 'line-dash-pattern': [10, 6], 'color': '#8FCDF2' } },
-        { selector: 'edge.ext', style: { 'line-color': C.ext, 'line-style': 'dashed', 'line-dash-pattern': [6, 6] } },
-        // Kablo tipi: renk link durumunu, çizginin kılıfı ve deseni kablo tipini gösterir
-        { selector: 'edge.m-fiber_sm', style: { 'line-outline-width': 2, 'line-outline-color': '#E9C46A' } },
-        { selector: 'edge.m-fiber_mm', style: { 'line-outline-width': 2, 'line-outline-color': '#4FD1C5' } },
-        { selector: 'edge.m-fiber', style: { 'line-outline-width': 2, 'line-outline-color': '#8FC7F0' } },
-        { selector: 'edge.m-dac', style: { 'line-outline-width': 2, 'line-outline-color': '#9AA8BF' } },
-        { selector: 'edge.m-copper', style: { 'line-outline-width': 0 } },
-        { selector: 'edge.m-wireless', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5], 'line-outline-width': 0 } },
-        { selector: 'edge.m-virtual', style: { 'line-style': 'dashed', 'line-dash-pattern': [14, 6], 'line-color': '#8FA3C0', 'line-outline-width': 0 } },
-        { selector: 'edge.l3', style: { 'line-color': '#8FA3C0', 'line-style': 'dashed', 'line-dash-pattern': [2, 5], 'width': 2 } },
-        { selector: 'edge.oob', style: { 'line-color': C.dim, 'line-style': 'dotted', 'width': 1.5 } },
-        { selector: 'edge.st-warning', style: { 'line-color': C.warn, 'line-style': 'solid', 'color': '#FFD49A', 'text-border-color': C.warn, 'text-background-color': '#3A2C14' } },
-        { selector: 'edge.st-critical', style: { 'line-color': C.crit, 'line-style': 'solid', 'color': '#FFB4B2', 'text-border-color': C.crit, 'text-background-color': '#3A1A1E' } },
-        { selector: 'edge.st-degraded', style: { 'line-color': C.warn, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': '#FFD49A', 'text-border-color': C.warn, 'text-background-color': '#3A2C14' } },
-        { selector: 'edge.st-down', style: { 'line-color': C.crit, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': '#FFB4B2', 'text-border-color': C.crit, 'text-background-color': '#3A1A1E' } },
-        { selector: 'edge:selected', style: { 'overlay-color': C.accent, 'overlay-opacity': 0.2, 'overlay-padding': 4 } },
-        { selector: '.faded', style: { 'opacity': 0.16 } },
-        { selector: '.path', style: { 'line-color': C.accent, 'border-color': C.accent, 'border-width': 3, 'z-index': 20 } }
-    ];
+    // Tema renkleri (Cytoscape çizimi CSS değişkenlerini okuyamaz)
+    var TH = {
+        light: { label: '#17212F', label2: '#5B6B80', textBg: '#FBFCFD', link: '#3F86C6', site: '#1787C9', siteBg: '#1787C9', siteBgOp: 0.035, siteBorder: '#C5D3E2',
+            edgeText: '#3C4A5C', edgeTextBg: '#FFFFFF', edgeTextBorder: '#D3DAE3', ext: '#A3AFBF', oob: '#AEB8C6', l3: '#8FA3C0', canvas: '#FBFCFD',
+            warnBg: '#FDF1DD', critBg: '#FCE7E6', warnText: '#A86400', critText: '#B42318', vendorBg: '#FFFFFF', vendorBorder: '#D3DAE3', note: '#FFF6CC', noteBorder: '#E9D47A', noteText: '#5B4A00' },
+        dark: { label: '#E8EEF7', label2: '#9AA9BE', textBg: '#0C1522', link: '#4C8DD0', site: '#5DB6EA', siteBg: '#3BA3E0', siteBgOp: 0.05, siteBorder: '#263652',
+            edgeText: '#BCC8D8', edgeTextBg: '#0C1522', edgeTextBorder: '#263652', ext: '#55657E', oob: '#3E4D66', l3: '#7F93B0', canvas: '#0C1522',
+            warnBg: '#3A2C14', critBg: '#3A1A1E', warnText: '#FFD49A', critText: '#FFB4B2', vendorBg: '#E8EEF7', vendorBorder: '#263652', note: '#3A3416', noteBorder: '#6B5E20', noteText: '#F5E7A6' }
+    };
+    function theme() { return TH[S.theme] || TH.light; }
+    function styleFor() {
+        var t = theme(), sz = S.iconStyle === 'iso' ? 60 : 46, round = S.iconStyle === 'type';
+        return [
+            { selector: 'node', style: {
+                'shape': round ? 'ellipse' : 'round-rectangle', 'width': sz, 'height': sz, 'background-opacity': 0, 'border-width': 0,
+                'background-image': 'data(icon)', 'background-fit': 'contain', 'background-clip': 'none', 'background-image-smoothing': 'yes',
+                'label': 'data(label)', 'color': t.label, 'font-size': 11, 'font-weight': 550,
+                'font-family': 'Inter, "Segoe UI", system-ui, sans-serif', 'text-wrap': 'wrap', 'text-max-width': 170,
+                'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 6, 'line-height': 1.3,
+                'text-background-color': t.edgeTextBg, 'text-background-opacity': 0.96, 'text-background-padding': 3, 'text-background-shape': 'round-rectangle',
+                'text-border-width': 1, 'text-border-color': t.edgeTextBorder, 'text-border-opacity': 1,
+                'underlay-shape': round ? 'ellipse' : 'round-rectangle', 'underlay-padding': 0, 'underlay-opacity': 0
+            } },
+            { selector: 'node.s-warning', style: { 'underlay-color': C.warn, 'underlay-opacity': 0.16, 'underlay-padding': 7 } },
+            { selector: 'node.s-critical, node.s-down', style: { 'underlay-color': C.crit, 'underlay-opacity': 0.18, 'underlay-padding': 8 } },
+            { selector: 'node.external', style: { 'width': sz - 8, 'height': sz - 8, 'color': t.label2, 'font-weight': 500 } },
+            { selector: 'node.ego', style: { 'width': sz + 16, 'height': sz + 16, 'underlay-color': C.accent, 'underlay-opacity': 0.18, 'underlay-padding': 10, 'font-size': 13 } },
+            { selector: 'node.vendor', style: { 'shape': 'round-rectangle', 'underlay-shape': 'round-rectangle', 'background-opacity': 1, 'background-color': t.vendorBg, 'border-width': 1, 'border-color': t.vendorBorder,
+                'background-fit': 'none', 'background-width': '68%', 'background-height': '68%', 'width': 52, 'height': 52 } },
+            { selector: 'node.site', style: {
+                'shape': 'round-rectangle', 'background-color': t.siteBg, 'background-opacity': t.siteBgOp, 'background-image': 'none',
+                'border-width': 1, 'border-style': 'solid', 'border-color': t.siteBorder, 'padding': 30, 'corner-radius': 14,
+                'label': 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 24,
+                'color': t.site, 'font-size': 12, 'font-weight': 700, 'text-wrap': 'none', 'line-height': 1, 'text-background-opacity': 0, 'text-border-width': 0,
+                'underlay-opacity': 0
+            } },
+            { selector: 'node:selected', style: { 'underlay-color': C.accent, 'underlay-opacity': 0.22, 'underlay-padding': 9, 'overlay-opacity': 0 } },
+            { selector: 'node.site:selected', style: { 'border-width': 1.5, 'border-color': C.accent, 'underlay-opacity': 0 } },
+            { selector: 'edge', style: {
+                'curve-style': 'bezier', 'width': 'data(w)', 'line-color': t.link, 'line-cap': 'round',
+                'font-size': 10, 'font-family': '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace', 'color': t.edgeText,
+                'text-background-color': t.edgeTextBg, 'text-background-opacity': 1, 'text-background-padding': 3,
+                'text-background-shape': 'round-rectangle', 'text-border-color': t.edgeTextBorder, 'text-border-width': 1, 'text-border-opacity': 1,
+                'text-rotation': 'none'
+            } },
+            { selector: 'edge.lbl, edge:selected, edge.hover', style: { 'label': 'data(label)' } },
+            { selector: 'edge.samerow', style: { 'curve-style': 'unbundled-bezier', 'control-point-distances': [-52], 'control-point-weights': [0.5] } },
+            { selector: 'edge.ext', style: { 'line-color': t.ext, 'line-style': 'dashed', 'line-dash-pattern': [6, 6] } },
+            // Kablo tipi: renk link durumunu, çizginin kılıfı ve deseni kablo tipini gösterir
+            { selector: 'edge.m-fiber_sm', style: { 'line-outline-width': 2, 'line-outline-color': '#E2B53E' } },
+            { selector: 'edge.m-fiber_mm', style: { 'line-outline-width': 2, 'line-outline-color': '#2FB5A8' } },
+            { selector: 'edge.m-fiber', style: { 'line-outline-width': 2, 'line-outline-color': '#6DB2E8' } },
+            { selector: 'edge.m-dac', style: { 'line-outline-width': 2, 'line-outline-color': '#A9B4C4' } },
+            { selector: 'edge.m-copper', style: { 'line-outline-width': 0 } },
+            { selector: 'edge.m-wireless', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5], 'line-outline-width': 0 } },
+            { selector: 'edge.m-virtual', style: { 'line-style': 'dashed', 'line-dash-pattern': [14, 6], 'line-color': t.l3, 'line-outline-width': 0 } },
+            { selector: 'edge.l3', style: { 'line-color': t.l3, 'line-style': 'dashed', 'line-dash-pattern': [2, 5], 'width': 2 } },
+            { selector: 'edge.oob', style: { 'line-color': t.oob, 'line-style': 'dotted', 'width': 1.5 } },
+            { selector: 'edge.st-warning', style: { 'line-color': C.warn, 'line-style': 'solid', 'color': t.warnText, 'text-border-color': C.warn, 'text-background-color': t.warnBg } },
+            { selector: 'edge.st-critical', style: { 'line-color': C.crit, 'line-style': 'solid', 'color': t.critText, 'text-border-color': C.crit, 'text-background-color': t.critBg } },
+            { selector: 'edge.st-degraded', style: { 'line-color': C.warn, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': t.warnText, 'text-border-color': C.warn, 'text-background-color': t.warnBg } },
+            { selector: 'edge.st-down', style: { 'line-color': C.crit, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': t.critText, 'text-border-color': C.crit, 'text-background-color': t.critBg } },
+            { selector: 'edge:selected', style: { 'underlay-color': C.accent, 'underlay-opacity': 0.25, 'underlay-padding': 5, 'overlay-opacity': 0 } },
+            { selector: '.faded', style: { 'opacity': 0.14 } },
+            { selector: 'edge.path', style: { 'line-color': C.accent, 'z-index': 20 } },
+            { selector: 'node.path', style: { 'underlay-color': C.accent, 'underlay-opacity': 0.25, 'underlay-padding': 9 } }
+        ].concat(window.PTEditor && S.map && S.map.mode === 'manual' ? window.PTEditor.styles(t) : []);
+    }
+
+    function isManual() { return !!(S.map && S.map.mode === 'manual' && window.PTEditor); }
+    function setManualChrome(on) {
+        $('pt-side-view').hidden = on;
+        $('pt-side-edit').hidden = !on || !window.PTEditor || !window.PTEditor.editing();
+        if (on && $('pt-side-edit').hidden) { $('pt-side-view').hidden = false; }
+        $('pt-edbar').hidden = !on;
+        if (!on) { $('pt-empty-hint').hidden = true; $('pt-app').classList.remove('is-linking', 'is-drawing-view'); }
+    }
 
     function render(keepPositions) {
+        if (isManual()) { window.PTEditor.render(keepPositions); return; }
+        setManualChrome(false);
         var vis = visibleSet();
         var old = {};
         S.viewport = null;
@@ -416,7 +439,7 @@
         if (S.cy) { S.cy.destroy(); }
         var saved = S.map ? (S.map.positions || {}) : (S.data.positions || {});
         var cy = S.cy = cytoscape({
-            container: $('pt-cy'), elements: elements(vis), style: style,
+            container: $('pt-cy'), elements: elements(vis), style: styleFor(),
             minZoom: 0.08, maxZoom: 3, wheelSensitivity: 0.25, boxSelectionEnabled: false,
             autoungrabify: false, layout: { name: 'preset' }
         });
@@ -467,6 +490,7 @@
     }
 
     function updateInPlace() {
+        if (isManual()) { window.PTEditor.refresh(); return; }
         var vis = visibleSet(), cy = S.cy;
         var ids = {};
         Object.keys(vis.nodes).forEach(function (id) { ids[id] = 1; });
@@ -578,6 +602,7 @@
     function showPanel() {
         var p = $('pt-panel');
         if (!S.data) { return; }
+        if (isManual()) { window.PTEditor.panel(); return; }
         if (S.selected && S.selected.type === 'node' && nodeById(S.selected.id)) { p.innerHTML = nodePanel(nodeById(S.selected.id)); }
         else if (S.selected && S.selected.type === 'edge' && edgeById(S.selected.id)) { p.innerHTML = edgePanel(edgeById(S.selected.id)); }
         else { p.innerHTML = summaryPanel(); }
@@ -608,7 +633,7 @@
     }
 
     function nodePanel(n) {
-        var h = '<div class="pt-ph">' + (n.icon && !n.external ? '<img src="' + esc(n.icon) + '" alt="">' : (window.PharusIcons ? '<span class="pt-kind">' + window.PharusIcons.svg(n.kind, '#D6E6F5', 26) + '</span>' : '')) +
+        var h = '<div class="pt-ph">' + (window.PharusIcons ? '<span class="pt-kind">' + window.PharusIcons.svg(n.kind, n.external ? 'external' : null, 42) + '</span>' : '') +
             '<div class="pt-ph-main"><h2>' + esc(n.name) + '</h2><div class="pt-muted">' + esc(n.hardware || (n.external ? 'LLDP/CDP ile görülen, Pharus\'ta izlenmeyen cihaz' : '')) + '</div></div>' +
             '<span class="pt-badge-s st-' + esc(n.status) + '">' + esc(stateText(n.status)) + '</span></div>';
         h += '<dl class="pt-dl">';
@@ -687,9 +712,11 @@
 
     function summaryPanel() {
         var d = S.data, s = d.summary;
-        var h = '<h2>Özet</h2><div class="pt-muted" style="margin-top:4px">Bir cihaza ya da linke tıklayın.</div>';
-        h += '<dl class="pt-dl"><dt>Cihaz</dt><dd>' + s.devices + ' (' + s.devices_down + ' down)</dd><dt>Komşuluk</dt><dd>' + s.edges + ' kenar · ' + s.links + ' fiziksel link</dd>' +
-            '<dt>Dış komşu</dt><dd>' + s.external + '</dd><dt>Cihaz grubu</dt><dd>' + (d.groups || []).filter(function (g) { return g.id !== 'g0'; }).length + '</dd></dl>';
+        var h = '<h2>Özet</h2><div class="pt-muted" style="margin-top:2px">Ayrıntı için bir cihaza ya da linke tıklayın.</div>';
+        h += '<div class="pt-kpis"><div class="pt-kpi"><b>' + s.devices + '</b><span>izlenen cihaz</span></div>' +
+            '<div class="pt-kpi' + (s.devices_down ? ' is-crit' : '') + '"><b>' + s.devices_down + '</b><span>cihaz down</span></div>' +
+            '<div class="pt-kpi"><b>' + s.links + '</b><span>fiziksel link</span></div>' +
+            '<div class="pt-kpi"><b>' + s.external + '</b><span>Pharus dışı komşu</span></div></div>';
         var probs = d.edges.filter(function (e) { return e.state !== 'up'; }).sort(function (a, b) { return rank(b.state) - rank(a.state); });
         var downNodes = d.nodes.filter(function (n) { return n.status === 'down'; });
         h += '<h3>Sorunlar (' + (probs.length + downNodes.length) + ')</h3>';
@@ -734,50 +761,43 @@
             if (!S.showIsolated && !linkedIds[n.id]) { return; }
             groupKeys(n).forEach(function (k) { counts[k] = (counts[k] || 0) + 1; });
         });
-        $('pt-group-label').textContent = { group: 'Grup', cluster: 'Küme', location: 'Lokasyon', none: 'Grup' }[S.groupBy];
+        $('pt-group-label').textContent = { group: 'Cihaz grupları', cluster: 'Bağlantı kümeleri', location: 'Lokasyonlar', none: 'Tüm ağ' }[S.groupBy];
+        var q = (S.groupFilter || '').toLocaleLowerCase('tr');
         var list = groupList().filter(function (st) { return counts[st.id] && st.id !== '_all'; })
             .sort(function (a, b) {
                 var la = a.id === 'g0' || a.id === '__none', lb = b.id === 'g0' || b.id === '__none';
                 return (la - lb) || counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'tr');
             });
-        var LIMIT = 12, shown = S.showAllSites ? list : list.slice(0, LIMIT);
+        var shown = q ? list.filter(function (st) { return st.name.toLocaleLowerCase('tr').indexOf(q) >= 0; }) : list;
         var html = shown.map(function (st) {
-            return '<button type="button" class="pt-chip' + (S.sitesOff[st.id] ? '' : ' is-on') + '" data-site="' + esc(st.id) + '" aria-pressed="' + (!S.sitesOff[st.id]) + '" title="Alt/Option + tık: yalnızca bu grup">' +
-                esc(st.name) + ' <span class="pt-muted">' + counts[st.id] + '</span>' + (st.problems ? '<span class="pt-badge">' + st.problems + '</span>' : '') + '</button>';
+            var on = !S.sitesOff[st.id];
+            return '<button type="button" class="pt-g' + (on ? ' is-on' : '') + '" data-site="' + esc(st.id) + '" aria-pressed="' + on + '" title="Tık: göster/gizle · Alt+tık: yalnızca bu grup">' +
+                '<span class="cb"></span><span class="nm">' + esc(st.name) + '</span>' + (st.problems ? '<span class="pb">' + st.problems + '</span>' : '') + '<span class="ct">' + counts[st.id] + '</span></button>';
         }).join('');
-        if (list.length > LIMIT) {
-            html += '<button type="button" class="pt-chip pt-chip-more" data-sites-more>' + (S.showAllSites ? 'Daha az göster' : '+ ' + (list.length - LIMIT) + ' daha') + '</button>';
-        }
-        if (Object.keys(S.sitesOff).some(function (k) { return S.sitesOff[k]; })) {
-            html += '<button type="button" class="pt-chip pt-chip-more" data-sites-all>Tümünü göster</button>';
-        }
+        if (!shown.length) { html = '<div class="pt-muted" style="padding:8px">' + (q ? 'Eşleşen grup yok.' : 'Grup yok.') + '</div>'; }
         sitesBox.innerHTML = html;
         sitesBox.querySelectorAll('[data-site]').forEach(function (b) {
             b.addEventListener('click', function (ev) {
                 var id = b.getAttribute('data-site');
-                if (ev.altKey || ev.metaKey) { // yalnızca bu site
+                if (ev.altKey || ev.metaKey) { // yalnızca bu grup
                     groupList().forEach(function (x) { S.sitesOff[x.id] = x.id !== id; });
                 } else { S.sitesOff[id] = !S.sitesOff[id]; }
-                renderChrome(); render(false);
+                markMapDirty(); renderChrome(); render(false);
             });
         });
-        var more = sitesBox.querySelector('[data-sites-more]');
-        if (more) { more.addEventListener('click', function () { S.showAllSites = !S.showAllSites; renderChrome(); }); }
-        var all = sitesBox.querySelector('[data-sites-all]');
-        if (all) { all.addEventListener('click', function () { S.sitesOff = {}; renderChrome(); render(false); }); }
         var iconBox = $('pt-icons');
         if (iconBox && window.PharusIcons) {
             var present = {};
             d.nodes.forEach(function (n) { present[n.kind || 'generic'] = 1; });
             iconBox.innerHTML = window.PharusIcons.kinds.filter(function (k) { return present[k]; }).map(function (k) {
-                return '<span>' + window.PharusIcons.svg(k, '#D6E6F5', 18) + esc(window.PharusIcons.labels[k]) + '</span>';
+                return '<span>' + window.PharusIcons.svg(k, null, 26) + esc(window.PharusIcons.labels[k]) + '</span>';
             }).join('');
         }
-        var c = '<span class="pt-counter">' + s.devices + ' cihaz</span><span class="pt-counter">' + s.links + ' link</span>';
-        if (s.devices_down) { c += '<span class="pt-counter is-crit">' + s.devices_down + ' cihaz down</span>'; }
-        if (s.edges_down) { c += '<span class="pt-counter is-crit">' + s.edges_down + ' link down</span>'; }
-        if (s.edges_degraded) { c += '<span class="pt-counter is-warn">' + s.edges_degraded + ' eksik bundle</span>'; }
-        if (s.edges_high_util) { c += '<span class="pt-counter is-warn">' + s.edges_high_util + ' yüksek doluluk</span>'; }
+        var c = '<span class="pt-counter"><i></i><b>' + (s.devices - s.devices_down) + '</b>/' + s.devices + ' cihaz up</span><span class="pt-counter"><b>' + s.links + '</b> link</span>';
+        if (s.devices_down) { c += '<span class="pt-counter is-crit"><i></i><b>' + s.devices_down + '</b> cihaz down</span>'; }
+        if (s.edges_down) { c += '<span class="pt-counter is-crit"><i></i><b>' + s.edges_down + '</b> link down</span>'; }
+        if (s.edges_degraded) { c += '<span class="pt-counter is-warn"><i></i><b>' + s.edges_degraded + '</b> eksik bundle</span>'; }
+        if (s.edges_high_util) { c += '<span class="pt-counter is-warn"><i></i><b>' + s.edges_high_util + '</b> yüksek doluluk</span>'; }
         $('pt-counters').innerHTML = c;
     }
 
@@ -905,8 +925,8 @@
         b.addEventListener('click', function () {
             expList.hidden = true;
             var kind = b.getAttribute('data-export'), stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-            if (kind === 'png') { download(S.cy.png({ full: true, scale: 2, bg: '#0E1626', output: 'blob' }), 'topoloji-' + stamp + '.png'); }
-            if (kind === 'svg' && S.cy.svg) { download(new Blob([S.cy.svg({ full: true, bg: '#0E1626' })], { type: 'image/svg+xml' }), 'topoloji-' + stamp + '.svg'); }
+            if (kind === 'png') { download(S.cy.png({ full: true, scale: 2, bg: theme().canvas, output: 'blob' }), 'topoloji-' + stamp + '.png'); }
+            if (kind === 'svg' && S.cy.svg) { download(new Blob([S.cy.svg({ full: true, bg: theme().canvas })], { type: 'image/svg+xml' }), 'topoloji-' + stamp + '.svg'); }
             var title = (S.map ? S.map.name : (S.ego && nodeById(S.ego) ? nodeById(S.ego).name + ' topolojisi' : 'Ağ topolojisi'));
             if (kind === 'vsdx' && window.PharusExport) {
                 notify('Visio dosyası hazırlanıyor…', 'success');
@@ -955,25 +975,31 @@
     }
     function renderMapBar() {
         var t = $('pt-title'), btn = $('pt-maps-label');
-        t.textContent = S.map ? S.map.name : 'Ağ topolojisi';
-        btn.textContent = S.map ? 'Harita: ' + S.map.name + (S.mapDirty ? ' •' : '') : 'Haritalar';
+        t.textContent = S.map ? (S.map.name || 'Adsız çizim') : 'Ağ topolojisi';
+        btn.textContent = S.map ? (S.map.name || 'Adsız çizim') + (S.mapDirty ? ' •' : '') : 'Haritalar';
         var list = $('pt-maps-list');
-        var h = '';
+        var h = '', manual = isManual();
         if (cfg.canMap) {
-            h += '<button type="button" data-map-act="new">+ Bu görünümü yeni harita olarak kaydet</button>';
-            if (S.map) { h += '<button type="button" data-map-act="update">Haritayı güncelle' + (S.mapDirty ? ' (değişiklik var)' : '') + '</button><button type="button" data-map-act="delete">Haritayı sil</button>'; }
+            h += '<button type="button" data-map-act="draw"><b>+ Yeni çizim</b><span class="pt-muted">boş sayfa</span></button>';
+            if (!manual) { h += '<button type="button" data-map-act="new">+ Bu görünümü otomatik harita olarak kaydet</button>'; }
+            if (S.map && !manual && S.map.id) { h += '<button type="button" data-map-act="update">Haritayı güncelle' + (S.mapDirty ? ' (değişiklik var)' : '') + '</button>'; }
+            if (manual && window.PTEditor && !window.PTEditor.editing()) { h += '<button type="button" data-map-act="edit">Çizimi düzenle</button>'; }
+            if (S.map && S.map.id) { h += '<button type="button" data-map-act="delete" class="pt-btn-danger">Haritayı sil</button>'; }
         }
-        if (S.map) { h += '<button type="button" data-map-act="close">Haritayı kapat (tüm ağ)</button>'; }
-        h += '<div class="pt-menu-sep"></div>';
+        if (S.map) { h += '<button type="button" data-map-act="close">Haritayı kapat · tüm ağa dön</button>'; }
+        h += '<div class="pt-menu-sep"></div><div class="pt-menu-h">Kayıtlı haritalar</div>';
         h += cfg.maps.length ? cfg.maps.map(function (m) {
-            return '<button type="button" data-map-open="' + esc(m.id) + '"' + (S.map && S.map.id === m.id ? ' class="is-on"' : '') + '>' + esc(m.name) + '<span class="pt-muted"> · ' + esc(m.created_by || '') + '</span></button>';
+            return '<button type="button" data-map-open="' + esc(m.id) + '"' + (S.map && S.map.id === m.id ? ' class="is-on"' : '') + '><span>' + esc(m.name) + '<span class="pt-muted"> · ' + esc(m.created_by || '') + '</span></span>' +
+                '<span class="pt-map-tag' + (m.mode === 'manual' ? ' is-draw' : '') + '">' + (m.mode === 'manual' ? 'Çizim' : 'Otomatik') + '</span></button>';
         }).join('') : '<div class="pt-muted" style="padding:8px 10px">Henüz kayıtlı harita yok.</div>';
         list.innerHTML = h;
-        list.querySelectorAll('[data-map-open]').forEach(function (b) { b.addEventListener('click', function () { list.hidden = true; openMap(b.getAttribute('data-map-open')); }); });
+        list.querySelectorAll('[data-map-open]').forEach(function (b) { b.addEventListener('click', function () { list.hidden = true; if (isManual() && !window.PTEditor.confirmLeave()) { return; } openMap(b.getAttribute('data-map-open')); }); });
         list.querySelectorAll('[data-map-act]').forEach(function (b) {
             b.addEventListener('click', function () {
                 list.hidden = true;
                 var a = b.getAttribute('data-map-act');
+                if (a === 'draw') { startDrawing(); }
+                if (a === 'edit') { window.PTEditor.edit(); }
                 if (a === 'new') { saveMap(null); }
                 if (a === 'update') { saveMap(S.map.id, S.map.name); }
                 if (a === 'close') { closeMap(); }
@@ -981,6 +1007,19 @@
             });
         });
     }
+    function startDrawing() {
+        if (!window.PTEditor) { return; }
+        if (isManual() && !window.PTEditor.confirmLeave()) { return; }
+        var seed = null;
+        if (S.cy && !isManual()) { // mevcut görünümü çizime kopyalamak için hazırla
+            seed = { nodes: [], zones: [] };
+            S.cy.nodes(':childless').forEach(function (n) { seed.nodes.push({ id: n.id(), x: n.position('x'), y: n.position('y') }); });
+            S.cy.nodes('.site').forEach(function (z) { var bb = z.boundingBox({ includeLabels: false }); seed.zones.push({ name: z.data('label'), x: bb.x1 + bb.w / 2, y: bb.y1 + bb.h / 2, w: bb.w, h: bb.h }); });
+        }
+        S.ego = null; renderEgoBar();
+        window.PTEditor.create(seed);
+    }
+
     function positionsNow() {
         var pos = {};
         if (S.cy) { S.cy.nodes(':childless').forEach(function (n) { pos[n.id()] = n.position(); }); }
@@ -1011,6 +1050,7 @@
     }
     function openMap(id) {
         api('GET', cfg.mapsUrl + '/' + encodeURIComponent(id)).then(function (m) {
+            if (m.mode === 'manual' && window.PTEditor) { S.ego = null; renderEgoBar(); window.PTEditor.open(m, false); return; }
             S.map = { id: m.id, name: m.name, positions: m.positions || {} };
             S.mapDirty = false;
             applyState(m.state || {});
@@ -1018,6 +1058,7 @@
         }).catch(function (e) { notify('Harita açılamadı: ' + e.message, 'error'); });
     }
     function closeMap() {
+        if (isManual() && !window.PTEditor.confirmLeave()) { return; }
         S.map = null; S.mapDirty = false;
         applyState({ groupBy: cfg.grouping || 'group' });
         syncUrl(); renderMapBar(); renderEgoBar(); renderChrome(); render(false);
@@ -1027,6 +1068,7 @@
         var id = S.map.id;
         api('DELETE', cfg.mapsUrl + '/' + encodeURIComponent(id)).then(function () {
             cfg.maps = cfg.maps.filter(function (m) { return m.id !== id; });
+            if (window.PTEditor) { window.PTEditor.discard(); }
             closeMap();
             notify('Harita silindi', 'success');
         }).catch(function (e) { notify('Silinemedi: ' + e.message, 'error'); });
@@ -1036,13 +1078,16 @@
     document.addEventListener('click', function (ev) { if (!mapsBtn.contains(ev.target) && !mapsList.contains(ev.target)) { mapsList.hidden = true; } });
     renderMapBar();
 
+    if (['type', 'iso', 'vendor'].indexOf(S.iconStyle) < 0) { S.iconStyle = 'type'; }
+    if (window.PharusIcons) { window.PharusIcons.setStyle(S.iconStyle); }
     document.querySelectorAll('[data-icons]').forEach(function (b) {
         b.classList.toggle('is-on', b.getAttribute('data-icons') === S.iconStyle);
         b.addEventListener('click', function () {
             S.iconStyle = b.getAttribute('data-icons');
+            if (window.PharusIcons) { window.PharusIcons.setStyle(S.iconStyle); }
             try { localStorage.setItem('pt-icon-style', S.iconStyle); } catch (e) { /* tarayıcı depolaması kapalı */ }
             document.querySelectorAll('[data-icons]').forEach(function (x) { x.classList.toggle('is-on', x === b); });
-            render(true);
+            render(true); renderChrome();
         });
     });
 
@@ -1063,6 +1108,44 @@
         });
     });
 
+    var drawBtn = $('pt-draw');
+    if (drawBtn) { drawBtn.addEventListener('click', startDrawing); }
+    function applyTheme() {
+        $('pt-app').setAttribute('data-theme', S.theme);
+        if (S.cy) { S.cy.style(styleFor()); }
+    }
+    $('pt-theme').addEventListener('click', function () {
+        S.theme = S.theme === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('pt-theme', S.theme); } catch (e) { /* depolama kapalı */ }
+        applyTheme();
+    });
+    applyTheme();
+    var lg = $('pt-legend');
+    try { lg.setAttribute('data-open', localStorage.getItem('pt-legend') === '1' ? '1' : '0'); } catch (e) { /* depolama kapalı */ }
+    $('pt-legend-toggle').addEventListener('click', function () {
+        var open = lg.getAttribute('data-open') !== '1';
+        lg.setAttribute('data-open', open ? '1' : '0');
+        try { localStorage.setItem('pt-legend', open ? '1' : '0'); } catch (e) { /* depolama kapalı */ }
+    });
+    $('pt-group-filter').addEventListener('input', function (ev) { S.groupFilter = ev.target.value; renderChrome(); });
+    document.querySelectorAll('[data-groups]').forEach(function (b) {
+        b.addEventListener('click', function () {
+            var all = b.getAttribute('data-groups') === 'all';
+            S.sitesOff = {};
+            if (!all) { groupList().forEach(function (x) { S.sitesOff[x.id] = true; }); }
+            markMapDirty(); renderChrome(); render(false);
+        });
+    });
+
+    // Çizim editörünün kullandığı iç işlevler
+    window.PT = {
+        S: S, cfg: cfg, C: C, $: $, esc: esc, pct: pct, stateText: stateText, nodeById: nodeById, edgeById: edgeById,
+        nodeIcon: nodeIcon, nodeLabel: nodeLabel, edgeLabel: edgeLabel, edgeWidth: edgeWidth, edgeClasses: edgeClasses,
+        styleFor: styleFor, theme: theme, nodePanel: nodePanel, edgePanel: edgePanel, showPanel: showPanel, renderMapBar: renderMapBar,
+        renderChrome: renderChrome, api: api, notify: notify, syncUrl: syncUrl, closeMap: closeMap, render: render, setManualChrome: setManualChrome,
+        layerName: layerName
+    };
+
     load(false);
-    S.timer = setInterval(function () { if (!document.hidden && !S.dirty) { load(true); } }, cfg.refresh * 1000);
+    S.timer = setInterval(function () { if (!document.hidden && !S.dirty && !(window.PTEditor && window.PTEditor.busy())) { load(true); } }, cfg.refresh * 1000);
 })();

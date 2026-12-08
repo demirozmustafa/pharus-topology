@@ -23,8 +23,8 @@
 </div>
 <style>
     .ptn { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-    .ptn-map { flex: 0 0 380px; max-width: 100%; height: 300px; border-radius: 8px; background-color: #0E1626;
-        background-image: radial-gradient(#1A2538 1px, transparent 1px); background-size: 18px 18px; }
+    .ptn-map { flex: 0 0 380px; max-width: 100%; height: 300px; border-radius: 8px; background-color: #FBFCFD; border: 1px solid #E3E8EF;
+        background-image: radial-gradient(#E3E8EF 1.2px, transparent 1.2px); background-size: 18px 18px; }
     .ptn-table { flex: 1 1 360px; min-width: 0; overflow-x: auto; }
     .ptn-table td, .ptn-table th { white-space: nowrap; }
     .ptn-mono { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }

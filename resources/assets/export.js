@@ -18,31 +18,22 @@
         return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
     }
 
-    // Simgeyi açık zeminli PNG'ye çevir (Visio/draw.io beyaz sayfada okunaklı olsun)
+    // Simgeyi beyaz zeminli PNG'ye çevir (Visio/draw.io sayfasında okunaklı; bazı Visio sürümleri ve LibreOffice saydamlığı koyu gösterir)
     function iconPng(kind, status, external) {
         return new Promise(function (resolve) {
             var size = 128, c = document.createElement('canvas');
             c.width = c.height = size;
             var g = c.getContext('2d');
-            g.fillStyle = '#FFFFFF'; // opak zemin: bazı Visio sürümleri ve LibreOffice saydamlığı koyu gösterir
+            g.fillStyle = '#FFFFFF';
             g.fillRect(0, 0, size, size);
-            var ring = NODE_RING[external ? 'external' : status] || NODE_RING.up;
-            g.fillStyle = external ? '#FFFFFF' : (status === 'down' ? '#FCE8E7' : '#EAF2FA');
-            g.strokeStyle = ring;
-            g.lineWidth = status === 'up' || external ? 5 : 9;
-            var r = 22, m = 6, w = size - 2 * m;
-            g.beginPath();
-            g.moveTo(m + r, m); g.arcTo(m + w, m, m + w, m + w, r); g.arcTo(m + w, m + w, m, m + w, r);
-            g.arcTo(m, m + w, m, m, r); g.arcTo(m, m, m + w, m, r); g.closePath();
-            if (external) { g.setLineDash([10, 8]); }
-            g.fill(); g.stroke();
             var img = new Image();
             img.onload = function () {
-                g.drawImage(img, 24, 24, 80, 80);
+                g.drawImage(img, 0, 0, size, size);
                 c.toBlob(function (b) { resolve(b); }, 'image/png');
             };
             img.onerror = function () { c.toBlob(function (b) { resolve(b); }, 'image/png'); };
-            img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(window.PharusIcons.svg(kind, external ? '#5E6B82' : '#1F3A5F', 80));
+            var st = external ? 'external' : (status === 'up' || status === 'manual' ? null : status);
+            img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(window.PharusIcons.svg(kind, st, size));
         });
     }
     function blobToBase64(b) {
@@ -59,20 +50,21 @@
         data.nodes.forEach(function (n) { byId[n.id] = n; });
         var edgesById = {};
         data.edges.forEach(function (e) { edgesById[e.id] = e; });
-        var nodes = cy.nodes(':childless').map(function (el) {
-            var n = byId[el.id()], p = el.position();
+        var nodes = cy.nodes(':childless').not('.zone, .note, .handle, .ghost').map(function (el) {
+            var n = byId[el.id()] || { name: el.data('name') || el.data('label') || '', ip: el.data('ip') || '', kind: el.data('kind'), status: el.data('status') || 'manual', external: false }, p = el.position();
             return { id: el.id(), name: n.name, ip: n.ip && n.ip !== n.name ? n.ip : '', kind: n.kind || 'generic', status: n.status, external: n.external,
                 x: p.x, y: p.y, os: [n.os, n.version].filter(Boolean).join(' '), hardware: n.hardware, location: n.location, layer: n.layer };
         });
-        var groups = cy.nodes('.site').map(function (el) {
+        var groups = cy.nodes('.site, .zone, .note').map(function (el) {
             var bb = el.boundingBox({ includeLabels: false });
-            return { id: el.id(), name: el.data('label'), x: bb.x1, y: bb.y1, w: bb.w, h: bb.h };
+            return { id: el.id(), name: el.data('label'), x: bb.x1, y: bb.y1, w: bb.w, h: bb.h, note: el.hasClass('note') };
         });
-        var edges = cy.edges().map(function (el) {
-            var e = edgesById[el.id()] || {};
+        var edges = cy.edges().not('.ghost').map(function (el) {
+            var e = edgesById[el.id()] || { state: 'up', media: el.data('media'), manual: true, members: [], count: 1 };
+            if (e.manual && el.data('style') && el.data('style') !== 'solid') { e.oob = el.data('style') === 'dotted'; e.l3 = el.data('style') === 'dashed'; }
             var dashed = e.state === 'down' || e.state === 'degraded' || e.oob || e.external || e.l3 || e.media === 'virtual' || e.media === 'wireless';
             var color = STATE_COLOR[e.state] || '#3E9B4F';
-            if (e.state === 'up') { color = e.oob || e.external || e.l3 ? '#8796AD' : '#3E9B4F'; }
+            if (e.state === 'up') { color = e.oob || e.external || e.l3 ? '#8796AD' : '#5B6B80'; }
             var m = (e.members || [])[0] || {};
             var label = el.data('label') || '';
             var ports = e.count > 1 ? '' : (m.local_port ? m.local_port + ' ↔ ' + m.remote_port : '');
@@ -99,7 +91,7 @@
             keys.forEach(function (k, i) { img[k] = b64s[i]; });
             var cells = ['<mxCell id="0"/>', '<mxCell id="1" parent="0"/>'];
             md.groups.forEach(function (g, i) {
-                cells.push('<mxCell id="grp' + i + '" value="' + xml(g.name) + '" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;dashed=1;fillColor=#F4F8FC;strokeColor=#9AB0C8;verticalAlign=top;fontStyle=1;fontColor=#1F5E8C;fontSize=13;spacingTop=6;" vertex="1" parent="1">' +
+                cells.push('<mxCell id="grp' + i + '" value="' + xml(g.name) + '" style="' + (g.note ? 'rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF6CC;strokeColor=#E9D47A;fontColor=#5B4A00;fontSize=12;' : 'rounded=1;arcSize=3;whiteSpace=wrap;html=1;dashed=1;fillColor=#F4F8FC;strokeColor=#9AB0C8;verticalAlign=top;fontStyle=1;fontColor=#1F5E8C;fontSize=13;spacingTop=6;') + '" vertex="1" parent="1">' +
                     '<mxGeometry x="' + f(g.x + ox) + '" y="' + f(g.y + oy) + '" width="' + f(g.w) + '" height="' + f(g.h) + '" as="geometry"/></mxCell>');
             });
             var cid = {};
@@ -162,10 +154,10 @@
                 shapes.push('<Shape ID="' + id + '" NameU="Grup.' + id + '" Name="' + xml(g.name) + '" Type="Shape" LineStyle="0" FillStyle="0" TextStyle="0">' +
                     cell('PinX', f(X(g.x) + w / 2), 'IN') + cell('PinY', f(Y(g.y) - h / 2), 'IN') + cell('Width', f(w), 'IN') + cell('Height', f(h), 'IN') +
                     cell('LocPinX', f(w / 2), 'IN') + cell('LocPinY', f(h / 2), 'IN') + cell('Angle', '0', 'DEG') +
-                    cell('FillForegnd', '#F4F8FC') + cell('FillPattern', '1') + cell('LineColor', '#9AB0C8') + cell('LinePattern', '2') + cell('LineWeight', '0.0139', 'PT') +
-                    cell('Rounding', '0.08', 'IN') + cell('VerticalAlign', '0') + cell('TxtPinX', f(w / 2), 'IN') + cell('TxtPinY', f(h - 0.15), 'IN') +
-                    cell('TxtWidth', f(w), 'IN') + cell('TxtHeight', '0.3', 'IN') + cell('TxtLocPinX', f(w / 2), 'IN') + cell('TxtLocPinY', '0.15', 'IN') +
-                    '<Section N="Character"><Row IX="0">' + cell('Color', '#1F5E8C') + cell('Size', '0.1528', 'PT') + cell('Style', '1') + '</Row></Section>' +
+                    cell('FillForegnd', g.note ? '#FFF6CC' : '#F4F8FC') + cell('FillPattern', '1') + cell('LineColor', g.note ? '#E9D47A' : '#9AB0C8') + cell('LinePattern', g.note ? '1' : '2') + cell('LineWeight', '0.0139', 'PT') +
+                    cell('Rounding', '0.08', 'IN') + cell('VerticalAlign', g.note ? '1' : '0') + cell('TxtPinX', f(w / 2), 'IN') + cell('TxtPinY', f(g.note ? h / 2 : h - 0.15), 'IN') +
+                    cell('TxtWidth', f(w), 'IN') + cell('TxtHeight', f(g.note ? h : 0.3), 'IN') + cell('TxtLocPinX', f(w / 2), 'IN') + cell('TxtLocPinY', f(g.note ? h / 2 : 0.15), 'IN') +
+                    '<Section N="Character"><Row IX="0">' + cell('Color', g.note ? '#5B4A00' : '#1F5E8C') + cell('Size', '0.1528', 'PT') + cell('Style', g.note ? '0' : '1') + '</Row></Section>' +
                     '<Section N="Geometry" IX="0">' + cell('NoFill', '0') + cell('NoLine', '0') +
                     '<Row T="MoveTo" IX="1">' + cell('X', '0') + cell('Y', '0') + '</Row><Row T="LineTo" IX="2">' + cell('X', f(w)) + cell('Y', '0') + '</Row>' +
                     '<Row T="LineTo" IX="3">' + cell('X', f(w)) + cell('Y', f(h)) + '</Row><Row T="LineTo" IX="4">' + cell('X', '0') + cell('Y', f(h)) + '</Row>' +
@@ -182,7 +174,7 @@
                     cell('PinX', f(X(n.x)), 'IN') + cell('PinY', f(Y(n.y)), 'IN') + cell('Width', f(NODE), 'IN') + cell('Height', f(NODE), 'IN') +
                     cell('LocPinX', f(NODE / 2), 'IN') + cell('LocPinY', f(NODE / 2), 'IN') + cell('Angle', '0', 'DEG') +
                     cell('ImgOffsetX', '0', 'IN') + cell('ImgOffsetY', '0', 'IN') + cell('ImgWidth', f(NODE), 'IN') + cell('ImgHeight', f(NODE), 'IN') +
-                    cell('LinePattern', '0') + cell('FillPattern', '0') +
+                    cell('LinePattern', '0') + cell('LineColor', '#FFFFFF') + cell('LineWeight', '0', 'PT') + cell('FillPattern', '0') +
                     cell('TxtPinX', f(NODE / 2), 'IN') + cell('TxtPinY', '-0.04', 'IN') + cell('TxtWidth', '1.9', 'IN') + cell('TxtHeight', '0.34', 'IN') +
                     cell('TxtLocPinX', '0.95', 'IN') + cell('TxtLocPinY', '0.34', 'IN') + cell('VerticalAlign', '0') +
                     '<Section N="Character"><Row IX="0">' + cell('Color', '#16263A') + cell('Size', '0.1111', 'PT') + cell('Style', '1') + '</Row>' +

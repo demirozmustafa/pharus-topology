@@ -44,7 +44,7 @@ final class MapStore
      * @param  array<mixed>  $positions
      * @return array<string, mixed>
      */
-    public function save(?string $id, string $name, array $state, array $positions, string $user): array
+    public function save(?string $id, string $name, array $state, array $positions, string $user, string $mode = 'auto', ?array $doc = null): array
     {
         $maps = $this->all();
         $now = gmdate('c');
@@ -53,9 +53,14 @@ final class MapStore
             'name' => mb_substr(trim($name), 0, 120) ?: 'Adsız harita',
             'state' => $this->cleanState($state),
             'positions' => $this->cleanPositions($positions),
+            'mode' => $mode === 'manual' ? 'manual' : 'auto',
             'updated_at' => $now,
             'updated_by' => $user,
         ];
+        if ($map['mode'] === 'manual') {
+            $map['doc'] = self::cleanDoc($doc ?? []);
+            $map['positions'] = [];
+        }
         $found = false;
         foreach ($maps as $i => $m) {
             if ($m['id'] === $map['id']) {
@@ -125,6 +130,84 @@ final class MapStore
         }
 
         return $clean;
+    }
+
+    private const KINDS = ['switch', 'l3switch', 'router', 'firewall', 'lb', 'server', 'hypervisor', 'storage', 'ap', 'cloud', 'generic'];
+    private const MEDIA = ['', 'fiber_sm', 'fiber_mm', 'fiber', 'dac', 'copper', 'wireless', 'virtual'];
+    private const ZONE_COLORS = ['blue', 'green', 'orange', 'red', 'purple', 'gray'];
+
+    /**
+     * Elle çizilen haritanın içeriği: cihazlar (Pharus'taki ya da serbest şekil), bölgeler, notlar ve elle çizilen linkler.
+     *
+     * @param  array<mixed>  $doc
+     * @return array{nodes: list<array<string, mixed>>, edges: list<array<string, mixed>>, auto_links: bool}
+     */
+    public static function cleanDoc(array $doc): array
+    {
+        $str = fn ($v, int $n) => mb_substr(trim((string) ($v ?? '')), 0, $n);
+        $num = fn ($v) => is_numeric($v) ? round(max(-1e6, min(1e6, (float) $v)), 1) : 0.0;
+        $ids = [];
+        $nodes = [];
+        foreach (array_slice(is_array($doc['nodes'] ?? null) ? $doc['nodes'] : [], 0, 3000) as $n) {
+            if (! is_array($n)) {
+                continue;
+            }
+            $id = (string) ($n['id'] ?? '');
+            $type = (string) ($n['type'] ?? '');
+            $okId = match ($type) {
+                'device' => (bool) preg_match('/^(d\d+|x:.{1,200})$/u', $id),
+                'shape', 'note', 'zone' => (bool) preg_match('/^[nz]:[A-Za-z0-9_-]{1,40}$/', $id),
+                default => false,
+            };
+            if (! $okId || isset($ids[$id])) {
+                continue;
+            }
+            $ids[$id] = $type;
+            $node = ['id' => $id, 'type' => $type, 'x' => $num($n['x'] ?? 0), 'y' => $num($n['y'] ?? 0)];
+            if ($type !== 'device') {
+                $node['name'] = $str($n['name'] ?? '', $type === 'note' ? 1000 : 120);
+            }
+            if ($type === 'shape') {
+                $node['kind'] = in_array($n['kind'] ?? '', self::KINDS, true) ? $n['kind'] : 'generic';
+                $node['ip'] = $str($n['ip'] ?? '', 60);
+            }
+            if ($type === 'zone') {
+                $node['color'] = in_array($n['color'] ?? '', self::ZONE_COLORS, true) ? $n['color'] : 'blue';
+                $node['w'] = (float) max(120, min(6000, $num($n['w'] ?? 320)));
+                $node['h'] = (float) max(80, min(6000, $num($n['h'] ?? 200)));
+            }
+            if ($type !== 'note') {
+                $node['note'] = $str($n['note'] ?? '', 1000);
+            }
+            $node['parent'] = (string) ($n['parent'] ?? '');
+            $nodes[] = $node;
+        }
+        foreach ($nodes as &$node) { // bölge dışı ebeveynleri at
+            if ($node['parent'] === '' || ($ids[$node['parent']] ?? '') !== 'zone' || $node['parent'] === $node['id']) {
+                unset($node['parent']);
+            }
+        }
+        unset($node);
+        $edges = [];
+        foreach (array_slice(is_array($doc['edges'] ?? null) ? $doc['edges'] : [], 0, 5000) as $e) {
+            if (! is_array($e)) {
+                continue;
+            }
+            $id = (string) ($e['id'] ?? '');
+            $s = (string) ($e['source'] ?? '');
+            $t = (string) ($e['target'] ?? '');
+            if (! preg_match('/^m:[A-Za-z0-9_-]{1,40}$/', $id) || $s === $t || ! in_array($ids[$s] ?? '', ['device', 'shape'], true) || ! in_array($ids[$t] ?? '', ['device', 'shape'], true)) {
+                continue;
+            }
+            $edges[] = [
+                'id' => $id, 'source' => $s, 'target' => $t,
+                'label' => $str($e['label'] ?? '', 120),
+                'media' => in_array($e['media'] ?? '', self::MEDIA, true) ? $e['media'] : '',
+                'style' => in_array($e['style'] ?? '', ['solid', 'dashed', 'dotted'], true) ? $e['style'] : 'solid',
+            ];
+        }
+
+        return ['nodes' => $nodes, 'edges' => $edges, 'auto_links' => (bool) ($doc['auto_links'] ?? true)];
     }
 
     /**

@@ -4,18 +4,27 @@ PharusNMS (LibreNMS) için LLDP/CDP komşuluklarından otomatik üretilen ağ to
 
 Eklenti üç ekran getirir:
 
-- **Topoloji** (`/plugin/topology`): Cihazlar tiplerine göre simgeyle gösterilir: switch, core/L3 switch, router, firewall, load balancer, sunucu, hypervisor, depolama, kablosuz AP ve ISP bulutu. Tip, LibreNMS'teki cihaz tipi, OS ve donanım bilgisinden otomatik çıkarılır. "Simge" seçeneğiyle Pharus'un kendi üretici/OS simgelerine (Arista, Fortinet, HPE…) geçilebilir; seçim tarayıcıda hatırlanır. LibreNMS'in eşleştiremediği LLDP/CDP komşuları ad (hostname/sysName, domain'siz kısa ad ya da IP) ile Pharus'taki cihaza bağlanır; eşleşmeyenler switch simgesiyle, yalnızca ISP/PE/CE olduğu anlaşılanlar bulutla çizilir. Cihazlar site kutularında ve katmanlarda (ISP → Edge → Firewall → Core → Dağıtım → Cloud → Erişim → Sunucu → OOB) dizilir. Linkler duruma göre renklenir: yeşil up, turuncu yüksek doluluk, kırmızı kesik çizgi down. Port-channel ve MLAG üyeleri tek kenarda toplanır. Bir üye düştüğünde kenar "eksik üye" olarak işaretlenir. Bir cihaza tıklayınca sağ panelde bilgileri, komşuları ve sorunları görünür; çift tıklayınca cihaz sayfası açılır. Ekranda ayrıca:
+- **Topoloji** (`/plugin/topology`): Solda görünüm ve filtreler (yerleşim, gruplama, aranabilir grup listesi, göster/gizle anahtarları, simge stili), ortada harita, sağda seçilen cihazın ya da linkin ayrıntısı. Açık ve koyu tema (sağ üstteki düğme; tarayıcıda hatırlanır). Cihazlar tiplerine göre simgeyle gösterilir: switch, core/L3 switch, router, firewall, load balancer, sunucu, hypervisor, depolama, kablosuz AP ve ISP bulutu. Üç simge stili vardır: **Düz** (tip rengine göre yuvarlak, varsayılan), **3B** (renkli izometrik çizim) ve **Üretici** (Pharus'un kendi OS simgeleri). Alarmı olan cihazın simgesinde uyarı/kritik rozeti ve hafif bir hale çıkar. Tip, LibreNMS'teki cihaz tipi, OS ve donanım bilgisinden otomatik çıkarılır. LibreNMS'in eşleştiremediği LLDP/CDP komşuları ad (hostname/sysName, domain'siz kısa ad ya da IP) ile Pharus'taki cihaza bağlanır; eşleşmeyenler tiplerine göre çizilir, yalnızca ISP/PE/CE olduğu anlaşılanlar bulutla ve en üstte gösterilir. Cihazlar grup kutularında ve katmanlarda (ISP → Edge → Firewall → Core → Dağıtım → Cloud → Erişim → Sunucu → OOB) dizilir; birbirine bağlı gruplar yan yana gelir. Linkler mavidir; yüksek doluluk turuncu, down kırmızı kesik çizgiyle gösterilir. Port-channel ve MLAG üyeleri tek kenarda toplanır. Bir üye düştüğünde kenar "eksik üye" olarak işaretlenir. Bir cihaza tıklayınca sağ panelde bilgileri, komşuları ve sorunları görünür; çift tıklayınca cihazın çevresi açılır. Ekranda ayrıca:
   - "Yolu izle" ile iki cihaz arasındaki yolu bulma,
   - arama,
-  - site, OOB ve dış komşu filtreleri,
-  - "Sadece sorunlu yollar" görünümü,
-  - PNG, SVG ve JSON dışa aktarma,
+  - grup, OOB ve Pharus dışı komşu filtreleri,
+  - "Yalnızca sorunlu yollar" görünümü,
+  - açılıp kapanan lejant,
+  - Visio, draw.io, PNG, SVG ve JSON dışa aktarma,
   - yöneticiler için elle düzenlenen yerleşimi kaydetme
 
-  bulunur. Üç görünüm vardır:
-  - **Katmanlı:** Katmanlar tüm sitelerde aynı hizada durur.
-  - **Lokasyon:** Siteler sıkı bir ızgarada yer alır.
+  bulunur. Üç yerleşim vardır:
+  - **Katmanlı:** Katmanlar tüm gruplarda aynı hizada durur.
+  - **Kompakt:** Gruplar sıkı bir ızgarada yer alır.
   - **Serbest:** Kuvvet tabanlı yerleşim kullanılır.
+- **Elle çizim** ("Yeni çizim" düğmesi): Boş bir sayfaya kendi haritanızı çizersiniz.
+  - Soldaki listeden Pharus cihazlarını sürükleyip bırakın ya da **bir grubun tamamını** tek seçimle ekleyin (katman sırasıyla dizilir ve etrafına bölge çizilir). Ekrandaki otomatik görünüm de tek tıkla çizime kopyalanabilir.
+  - Haritadaki Pharus cihazları arasındaki LLDP/CDP linkleri kendiliğinden çizilir ve canlı güncellenir (araç çubuğundaki "LLDP linkleri" ile kapatılabilir). Bir cihazın Pharus'taki komşuları "Komşularını ekle" ile eklenir.
+  - **Bağla** (L) aracıyla bir öğeden diğerine sürükleyerek ya da sırayla iki öğeye tıklayarak link çizilir; etiket, kablo tipi (Bakır, Fiber SM/MM, DAC, Kablosuz, VPN/tünel) ve çizgi stili sağ panelden seçilir.
+  - **Şekiller** sekmesi Pharus'ta olmayan cihazlar içindir (ISP, karşı taraf, planlanan cihaz): ad, tip, IP ve açıklama girilir.
+  - **Bölge** (B) lokasyon, VLAN ya da müşteri kutusudur; taşındığında içindekiler de taşınır, köşesinden boyutlandırılır, rengi seçilir. **Not** (N) sarı yapışkan nottur.
+  - Geri al/yinele (Ctrl+Z / Ctrl+Shift+Z), çoğalt (Ctrl+D), sil (Delete), hizalama ve eşit dağıtma, ızgaraya yapışma (G), ok tuşlarıyla ince ayar, Shift+sürükleme ile alan seçimi vardır. Ctrl+S kaydeder.
+  - Çizimler "Haritalar" menüsünde **Çizim** etiketiyle listelenir; açıldığında cihaz durumları canlıdır, "Düzenle" ile yeniden düzenlenir. Visio ve draw.io dışa aktarma çizimlerde de çalışır (bölge ve notlar dahil).
 - **Kablo tipleri**: Her linkin kablo tipi Pharus'un SFP/transceiver kaydından (tip, konnektör, kablo, dalga boyu) ve port tipinden çıkarılır: Fiber SM, Fiber MM, DAC, Bakır, Kablosuz, Sanal/tünel. Çizginin rengi link durumunu, kılıfı kablo tipini gösterir (SM sarı, MM turkuaz, DAC gri kılıf; bakır ince düz çizgi; kablosuz noktalı). Etikette "SM 10G", "Bakır 1G" gibi yazar; link panelinde her üyenin SFP modeli görünür. SFP kaydı olmayan portlarda tip hız ve port adından tahmin edilir ve panelde "tahmini" diye belirtilir.
 - **Bağlantı kaynağı**: Varsayılan yalnızca LLDP/CDP'dir, yani gerçek kablolar. ARP/MAC eşleşmesi kablo değildir; iki cihazın aynı ağda olduğunu gösterir. Ayardan açılırsa yalnızca hiç LLDP/CDP komşusu olmayan cihazları tek bağlantıyla haritaya iliştirmek için kullanılır.
 - **Cihaz çevresi** (`/plugin/topology?device=ID&depth=2`): Pharus'un cihaz sayfasındaki Neighbours › Map ekranının yerini tutar. Seçilen cihazın komşuları 1–3 atlama derinliğe kadar, aynı veriyle (LibreNMS `network_map_items`) ama simgeli ve katmanlı çizilir. Haritada bir cihaza çift tıklamak o cihazın çevresine geçer.
@@ -23,7 +32,7 @@ Eklenti üç ekran getirir:
 - **Kayıtlı haritalar** ("Haritalar" menüsü): Ekrandaki görünüm (gruplama, filtreler, cihaz çevresi, haritadan çıkarılan cihazlar, elle düzenlenen yerleşim) adıyla kaydedilir ve listeden tek tıkla açılır. Harita içeriği her açılışta güncel LLDP/CDP verisinden yeniden çizilir. Kaydetmek için global okuma yetkisi yeterlidir; haritayı oluşturan kişi ya da yönetici güncelleyip silebilir. Haritalar `storage/app/pharus-topology/maps.json` dosyasında tutulur.
 - **Visio ve draw.io dışa aktarma**: Ekrandaki (filtrelenmiş) görünüm `.vsdx` ya da `.drawio` olarak iner. Cihazlar simgeleriyle, linkler port ve doluluk etiketleriyle, gruplar kutu olarak gelir. Visio'da bağlantı uçları cihazlara yapışıktır, cihaz taşınınca bağlantı da gelir. Cihaz şekillerinde IP, OS, donanım, lokasyon ve katman "Shape Data" olarak bulunur.
 - **Cihaz sayfasında "Komşular" kartı**: Cihazın küçük komşuluk haritası ile yerel port, komşu, uzak port, hız ve doluluk tablosu. LLDP/CDP komşusu olmayan cihazlarda kart görünmez.
-- **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tam ekran, koyu, 30 saniyede bir yenilenen özet. Üstte büyük sayılar (up cihaz, kritik alarm, uyarı, sorunlu link) yer alır. Altında site sağlık kartları ve aktif sorun listesi bulunur. SSL sertifikası gibi düşük öncelikli alarmlar listede gizlenir, yalnızca sayıları gösterilir.
+- **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tek sayfaya sığan, koyu, kendini yenileyen pano. Üstte cihaz erişilebilirliği ve link sağlığı göstergeleri, kritik alarm ve uyarı sayıları, son 24 saatin eğilim eğrileri (ekran açık kaldıkça tarayıcıda biriktirilir). Ortada cihaz gruplarına göre sağlık kutuları (up/uyarı/kritik/down oranı, alarm ve link sorunu sayısı, ilk alarm) ve aktif sorunlar listesi (tıklanınca cihazın alarm sayfası açılır). Altta en yoğun linkler ve cihaz tiplerine göre dağılım. SSL sertifikası gibi düşük öncelikli alarmlar listede gizlenir, yalnızca sayıları gösterilir.
 
 Eklenti dependency map'i (elle girilen parent/child ilişkileri) kullanmaz. Kablolamayı LLDP/CDP komşuluklarından (`links` tablosu) otomatik çıkarır; isteğe bağlı olarak ARP/MAC eşleşmesi (`ipv4_mac`, `ipv4_addresses`) yalnızca LLDP'siz cihazları iliştirmek için kullanılabilir.
 
@@ -127,7 +136,8 @@ src/Topology/GraphAssembler.php    LLDP/CDP → düğüm/kenar (tekrar eleme, bu
 src/Topology/TopologyRepository.php LibreNMS'ten yetkiye göre okuma
 src/Topology/Config.php            Ayarlar ve varsayılanlar
 src/Topology/LayoutStore.php       Kaydedilen yerleşim
-resources/assets/                  topology.js, noc.js, neighbors.js, icons.js (cihaz simgeleri), CSS ve kütüphaneler
+src/Topology/MapStore.php          Kayıtlı haritalar ve çizimler (içerik doğrulaması dahil)
+resources/assets/                  topology.js, editor.js (elle çizim), noc.js, neighbors.js, icons.js (cihaz simgeleri), export.js (Visio/draw.io), CSS ve kütüphaneler
 ```
 
 ### JSON uçları
@@ -137,6 +147,7 @@ Tüm uçlar oturum gerektirir.
 - `GET /plugin/topology/data?view=layered|location|free`: Topoloji grafiği.
 - `GET /plugin/topology/device/{id}/neighbors`: Tek cihazın komşuları.
 - `GET /plugin/topology/noc/data`: NOC özeti.
+- `GET|DELETE /plugin/topology/maps/{id}`, `POST /plugin/topology/maps`: Kayıtlı harita ve çizimler (global okuma yetkisi; güncelleme/silme yalnızca oluşturan ya da admin).
 - `POST /plugin/topology/layout`, `POST /plugin/topology/layout/reset`: Yerleşimi kaydeder ya da sıfırlar. Yalnızca admin kullanabilir.
 
 ## Üçüncü taraf kütüphaneler

@@ -182,7 +182,7 @@ final class TopologyRepository
             'up' => (bool) $d->status,
             'maintenance' => false,
             'location' => $d->location?->location,
-            'url' => url('device/device=' . $d->device_id . '/'),
+            'url' => self::deviceUrl((int) $d->device_id),
             'icon' => asset($d->icon),
         ])->all();
 
@@ -265,8 +265,22 @@ final class TopologyRepository
                 'location' => (string) $a->location,
                 'timestamp' => (string) $a->timestamp,
                 'hidden' => $hide !== null && (bool) preg_match(Config::delimit($hide), (string) $a->rule),
-                'url' => url('device/device=' . $a->device_id . '/tab=alerts/'),
+                'url' => self::deviceUrl((int) $a->device_id, 'alerts'),
             ])
             ->all();
+    }
+
+    /** LibreNMS'in kendi cihaz adresi (/device/{id}/{tab}); eski "device=…/tab=…" biçimi yeni sürümlerde 404 verir */
+    public static function deviceUrl(int $id, ?string $tab = null): string
+    {
+        try {
+            if (\Illuminate\Support\Facades\Route::has('device')) {
+                return route('device', $tab ? [$id, $tab] : [$id]);
+            }
+        } catch (\Throwable) {
+            // rota yoksa aşağıdaki düz adres
+        }
+
+        return url('device/' . $id . ($tab ? '/' . $tab : ''));
     }
 }
