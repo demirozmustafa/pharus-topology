@@ -37,12 +37,14 @@
     <div class="pt-filters">
         <span class="pt-flabel">Site</span>
         <div class="pt-chips" id="pt-sites"></div>
-        <span class="pt-divider"></span>
+    </div>
+    <div class="pt-filters">
         <span class="pt-flabel">Durum</span>
         <button type="button" class="pt-chip" data-toggle="onlyProblems">Sadece sorunlu yollar</button>
         <button type="button" class="pt-chip" data-toggle="hideOob">OOB linklerini gizle</button>
         <button type="button" class="pt-chip" data-toggle="hideExternal">Dış komşuları gizle</button>
         <button type="button" class="pt-chip" data-toggle="allLabels">Tüm etiketler</button>
+        <button type="button" class="pt-chip" data-toggle="showIsolated" title="LLDP/CDP ya da ARP/MAC komşuluğu bulunmayan cihazlar">Bağlantısız cihazlar</button>
         <div class="pt-spacer"></div>
         <label class="pt-search">
             <span class="sr-only">Cihaz ara</span>
@@ -55,6 +57,11 @@
         <div class="pt-mapwrap">
             <div id="pt-cy" class="pt-cy" aria-label="Topoloji haritası"></div>
             <div class="pt-trace" id="pt-trace" hidden></div>
+            <div class="pt-zoom" role="group" aria-label="Yakınlaştırma">
+                <button type="button" data-zoom="in" aria-label="Yakınlaştır">+</button>
+                <button type="button" data-zoom="out" aria-label="Uzaklaştır">−</button>
+                <button type="button" data-zoom="fit" title="Tümünü sığdır">Tümü</button>
+            </div>
             <div class="pt-legend">
                 <span><i class="lg lg-up"></i>Up · &lt;%<span class="pt-thr-warn">70</span></span>
                 <span><i class="lg lg-warn"></i>%<span class="pt-thr-warn">70</span>+ doluluk</span>

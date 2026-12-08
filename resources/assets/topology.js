@@ -12,7 +12,7 @@
     var C = { ok: '#4FAF5A', warn: '#F2A93B', crit: '#F0524F', accent: '#3BA3E0', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
     var S = {
         view: 'layered', data: null, cy: null, sitesOff: {}, onlyProblems: false, hideOob: false, hideExternal: false,
-        allLabels: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
+        allLabels: false, showIsolated: false, showAllSites: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
     };
     var $ = function (id) { return document.getElementById(id); };
     var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -71,6 +71,12 @@
             if (S.hideOob && e.oob) { return; }
             edges.push(e);
         });
+        if (!S.showIsolated) {
+            // LLDP/CDP/ARP komşuluğu olmayan cihazlar haritayı boğmasın (sorunlu olanlar panelde listelenir)
+            var linked = {};
+            edges.forEach(function (e) { linked[e.source] = 1; linked[e.target] = 1; });
+            Object.keys(nodes).forEach(function (id) { if (!linked[id]) { delete nodes[id]; } });
+        }
         if (S.onlyProblems) {
             var keep = {}, pe = [];
             edges.forEach(function (e) {
@@ -134,7 +140,15 @@
             layers.forEach(function (l) { w = Math.max(w, Math.min(PER_ROW, (grid[st][l] || []).length)); });
             return w * W;
         }
-        var rows = [], cur = [], curW = 0, maxW = Math.max(perSite ? 1900 : MAX_ROW_W, sites.length ? siteWidth(sites[0]) : 0);
+        function siteHeight(st) {
+            var h = 0;
+            layers.forEach(function (l) { h += Math.ceil(((grid[st][l] || []).length) / PER_ROW) * H; });
+            return h;
+        }
+        // Satır genişliği: toplam alanın kareköküne göre (harita tek sütuna ya da tek satıra uzamasın)
+        var area = 0, widest = 0;
+        sites.forEach(function (st) { var w = siteWidth(st) + SITE_GAP; widest = Math.max(widest, w); area += w * (siteHeight(st) + ROW_GAP); });
+        var rows = [], cur = [], curW = 0, maxW = Math.max(widest, Math.sqrt(area) * 1.8, perSite ? 1200 : 1600);
         sites.forEach(function (st) {
             var w = siteWidth(st);
             if (cur.length && curW + w > maxW) { rows.push(cur); cur = []; curW = 0; }
@@ -286,7 +300,11 @@
     function render(keepPositions) {
         var vis = visibleSet();
         var old = {};
-        if (keepPositions && S.cy) { S.cy.nodes(':childless').forEach(function (n) { old[n.id()] = n.position(); }); }
+        S.viewport = null;
+        if (keepPositions && S.cy) {
+            S.cy.nodes(':childless').forEach(function (n) { old[n.id()] = n.position(); });
+            S.viewport = { zoom: S.cy.zoom(), pan: Object.assign({}, S.cy.pan()) };
+        }
         if (S.cy) { S.cy.destroy(); }
         var saved = S.data.positions || {};
         var cy = S.cy = cytoscape({
@@ -301,7 +319,7 @@
                 var p = old[n.id()] || saved[n.id()] || pos[n.id()];
                 if (p) { n.position({ x: p.x, y: p.y }); }
             });
-            cy.fit(undefined, 40);
+            initialFit(cy, keepPositions);
         } else {
             var known = cy.nodes(':childless').filter(function (n) { return old[n.id()] || saved[n.id()]; });
             known.forEach(function (n) { n.position(old[n.id()] || saved[n.id()]); });
@@ -325,6 +343,16 @@
         if (!vis.edges.length && !Object.keys(vis.nodes).length) {
             $('pt-panel').innerHTML = '<div class="pt-empty">Bu filtrelerle gösterilecek cihaz yok.</div>';
         }
+    }
+
+    // Çok site varken her şeye sığdırınca yazılar okunmaz: o durumda en büyük siteye yakınlaş
+    function initialFit(cy, keep) {
+        if (keep && S.viewport) { cy.viewport(S.viewport); return; }
+        cy.fit(undefined, 40);
+        if (cy.zoom() >= 0.5) { return; }
+        var best = null;
+        cy.nodes('.site').forEach(function (p) { if (!best || p.children().length > best.children().length) { best = p; } });
+        if (best) { cy.fit(best, 40); if (cy.zoom() > 1.1) { cy.zoom({ level: 1.1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); } }
     }
 
     function updateInPlace() {
@@ -391,7 +419,10 @@
 
     function focusNode(id, zoom) {
         var el = S.cy && S.cy.getElementById(id);
-        if (!el || !el.length) { return; }
+        if (!el || !el.length) {
+            if (nodeById(id)) { S.selected = { type: 'node', id: id }; showPanel(); }
+            return;
+        }
         S.cy.elements().unselect();
         el.select();
         var hood = el.closedNeighborhood();
@@ -546,10 +577,28 @@
         document.querySelectorAll('.pt-thr-warn').forEach(function (el) { el.textContent = d.thresholds.warning; });
         document.querySelectorAll('.pt-thr-crit').forEach(function (el) { el.textContent = d.thresholds.critical; });
         var sitesBox = $('pt-sites');
-        sitesBox.innerHTML = d.sites.map(function (st) {
-            return '<button type="button" class="pt-chip' + (S.sitesOff[st.id] ? '' : ' is-on') + '" data-site="' + esc(st.id) + '" aria-pressed="' + (!S.sitesOff[st.id]) + '">' +
-                esc(st.name) + ' <span class="pt-muted">' + st.devices + '</span>' + (st.problems ? '<span class="pt-badge">' + st.problems + '</span>' : '') + '</button>';
+        var linkedIds = {};
+        d.edges.forEach(function (e) { linkedIds[e.source] = 1; linkedIds[e.target] = 1; });
+        var counts = {};
+        d.nodes.forEach(function (n) {
+            if (n.external) { return; }
+            if (!S.showIsolated && !linkedIds[n.id]) { return; }
+            counts[n.site] = (counts[n.site] || 0) + 1;
+        });
+        var list = d.sites.filter(function (st) { return counts[st.id]; })
+            .sort(function (a, b) { return counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'tr'); });
+        var LIMIT = 12, shown = S.showAllSites ? list : list.slice(0, LIMIT);
+        var html = shown.map(function (st) {
+            return '<button type="button" class="pt-chip' + (S.sitesOff[st.id] ? '' : ' is-on') + '" data-site="' + esc(st.id) + '" aria-pressed="' + (!S.sitesOff[st.id]) + '" title="Alt/Option + tık: yalnızca bu site">' +
+                esc(st.name) + ' <span class="pt-muted">' + counts[st.id] + '</span>' + (st.problems ? '<span class="pt-badge">' + st.problems + '</span>' : '') + '</button>';
         }).join('');
+        if (list.length > LIMIT) {
+            html += '<button type="button" class="pt-chip pt-chip-more" data-sites-more>' + (S.showAllSites ? 'Daha az göster' : '+ ' + (list.length - LIMIT) + ' site') + '</button>';
+        }
+        if (Object.keys(S.sitesOff).some(function (k) { return S.sitesOff[k]; })) {
+            html += '<button type="button" class="pt-chip pt-chip-more" data-sites-all>Tümünü göster</button>';
+        }
+        sitesBox.innerHTML = html;
         sitesBox.querySelectorAll('[data-site]').forEach(function (b) {
             b.addEventListener('click', function (ev) {
                 var id = b.getAttribute('data-site');
@@ -559,6 +608,10 @@
                 renderChrome(); render(false);
             });
         });
+        var more = sitesBox.querySelector('[data-sites-more]');
+        if (more) { more.addEventListener('click', function () { S.showAllSites = !S.showAllSites; renderChrome(); }); }
+        var all = sitesBox.querySelector('[data-sites-all]');
+        if (all) { all.addEventListener('click', function () { S.sitesOff = {}; renderChrome(); render(false); }); }
         var c = '<span class="pt-counter">' + s.devices + ' cihaz</span><span class="pt-counter">' + s.links + ' link</span>';
         if (s.devices_down) { c += '<span class="pt-counter is-crit">' + s.devices_down + ' cihaz down</span>'; }
         if (s.edges_down) { c += '<span class="pt-counter is-crit">' + s.edges_down + ' link down</span>'; }
@@ -587,7 +640,9 @@
             S[k] = !S[k];
             b.classList.toggle('is-on', S[k]);
             b.setAttribute('aria-pressed', S[k]);
-            render(true);
+            if (k === 'showIsolated') { renderChrome(); }
+            // Görünen cihaz kümesi değişince yerleşimi baştan hesapla; yalnızca etiket değişince yerinde kal
+            render(k === 'allLabels');
         });
     });
     var search = $('pt-search');
@@ -596,8 +651,9 @@
         var q = search.value.trim().toLocaleLowerCase('tr');
         if (!q) { clearHighlight(); return; }
         var hit = S.data.nodes.filter(function (n) {
-            return S.cy.getElementById(n.id).length && (n.name.toLocaleLowerCase('tr').indexOf(q) >= 0 || (n.ip || '').indexOf(q) >= 0 || (n.hostname || '').toLocaleLowerCase('tr').indexOf(q) >= 0);
+            return (n.name.toLocaleLowerCase('tr').indexOf(q) >= 0 || (n.ip || '').indexOf(q) >= 0 || (n.hostname || '').toLocaleLowerCase('tr').indexOf(q) >= 0);
         });
+        hit.sort(function (a, b) { return (S.cy.getElementById(b.id).length ? 1 : 0) - (S.cy.getElementById(a.id).length ? 1 : 0); });
         if (hit.length) { focusNode(hit[0].id); } else { search.setCustomValidity('Bulunamadı'); search.reportValidity(); setTimeout(function () { search.setCustomValidity(''); }, 1500); }
     });
 
@@ -652,6 +708,16 @@
     function notify(msg, type) {
         if (window.toastr) { window.toastr[type === 'error' ? 'error' : 'success'](msg); } else { $('pt-sub').textContent = msg; }
     }
+
+    // Harita kontrolleri
+    document.querySelectorAll('[data-zoom]').forEach(function (b) {
+        b.addEventListener('click', function () {
+            var cy = S.cy, k = b.getAttribute('data-zoom');
+            if (!cy) { return; }
+            if (k === 'fit') { cy.animate({ fit: { eles: cy.elements(), padding: 40 }, duration: 250 }); return; }
+            cy.animate({ zoom: { level: cy.zoom() * (k === 'in' ? 1.3 : 1 / 1.3), renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }, duration: 150 });
+        });
+    });
 
     load(false);
     S.timer = setInterval(function () { if (!document.hidden && !S.dirty) { load(true); } }, cfg.refresh * 1000);
