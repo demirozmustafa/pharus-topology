@@ -16,6 +16,10 @@ Eklenti üç ekran getirir:
   - **Katmanlı:** Katmanlar tüm sitelerde aynı hizada durur.
   - **Lokasyon:** Siteler sıkı bir ızgarada yer alır.
   - **Serbest:** Kuvvet tabanlı yerleşim kullanılır.
+- **Cihaz çevresi** (`/plugin/topology?device=ID&depth=2`): Pharus'un cihaz sayfasındaki Neighbours › Map ekranının yerini tutar. Seçilen cihazın komşuları 1–3 atlama derinliğe kadar, aynı veriyle (LibreNMS `network_map_items`) ama simgeli ve katmanlı çizilir. Haritada bir cihaza çift tıklamak o cihazın çevresine geçer.
+- **Gruplama**: Kutular varsayılan olarak LibreNMS **cihaz gruplarıdır**. Bir cihaz birden çok gruptaysa en dar grubuna konur; Firewalls gibi işlev grupları ayardan dışarıda bırakılabilir. "Bağlantı kümesi" (birbirine kablolu cihazlar), "Lokasyon" ya da "Gruplama yok" da seçilebilir. Lokasyon kaydı, bağlı olduğu cihazların çoğundan farklı olan cihazlar özet panelinde "Lokasyon kaydı tutarsız" diye listelenir.
+- **Kayıtlı haritalar** ("Haritalar" menüsü): Ekrandaki görünüm (gruplama, filtreler, cihaz çevresi, haritadan çıkarılan cihazlar, elle düzenlenen yerleşim) adıyla kaydedilir ve listeden tek tıkla açılır. Harita içeriği her açılışta güncel LLDP/CDP verisinden yeniden çizilir. Kaydetmek için global okuma yetkisi yeterlidir; haritayı oluşturan kişi ya da yönetici güncelleyip silebilir. Haritalar `storage/app/pharus-topology/maps.json` dosyasında tutulur.
+- **Visio ve draw.io dışa aktarma**: Ekrandaki (filtrelenmiş) görünüm `.vsdx` ya da `.drawio` olarak iner. Cihazlar simgeleriyle, linkler port ve doluluk etiketleriyle, gruplar kutu olarak gelir. Visio'da bağlantı uçları cihazlara yapışıktır, cihaz taşınınca bağlantı da gelir. Cihaz şekillerinde IP, OS, donanım, lokasyon ve katman "Shape Data" olarak bulunur.
 - **Cihaz sayfasında "Komşular" kartı**: Cihazın küçük komşuluk haritası ile yerel port, komşu, uzak port, hız ve doluluk tablosu. LLDP/CDP komşusu olmayan cihazlarda kart görünmez.
 - **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tam ekran, koyu, 30 saniyede bir yenilenen özet. Üstte büyük sayılar (up cihaz, kritik alarm, uyarı, sorunlu link) yer alır. Altında site sağlık kartları ve aktif sorun listesi bulunur. SSL sertifikası gibi düşük öncelikli alarmlar listede gizlenir, yalnızca sayıları gösterilir.
 
@@ -145,5 +149,6 @@ Tüm uçlar oturum gerektirir.
 - [Cytoscape.js](https://js.cytoscape.org/) 3.35 (MIT)
 - cytoscape-fcose 2.2, cose-base 2.2, layout-base 2.0 (MIT)
 - cytoscape-svg 0.4 (GPL-3.0)
+- JSZip 3.10 (MIT veya GPL-3.0)
 
 Eklenti LibreNMS ile aynı lisansla, GPL-3.0-or-later olarak dağıtılır.

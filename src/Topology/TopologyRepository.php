@@ -118,6 +118,22 @@ final class TopologyRepository
                 });
         }
 
+        $groupNames = [];
+        $deviceGroups = [];
+        if ($deviceIds) {
+            foreach (array_chunk($deviceIds, 2000) as $chunk) {
+                DB::table('device_group_device')->whereIn('device_id', $chunk)->get(['device_group_id', 'device_id'])
+                    ->each(function ($r) use (&$deviceGroups): void {
+                        $deviceGroups[(int) $r->device_id][] = (int) $r->device_group_id;
+                    });
+            }
+            $groupIds = array_values(array_unique(array_merge([], ...array_values($deviceGroups))));
+            if ($groupIds) {
+                $groupNames = DB::table('device_groups')->whereIn('id', $groupIds)->pluck('name', 'id')
+                    ->mapWithKeys(fn ($name, $id) => [(int) $id => (string) $name])->all();
+            }
+        }
+
         $deviceRows = $devices->map(fn (Device $d) => [
             'id' => $d->device_id,
             'name' => $d->displayName(),
@@ -134,7 +150,7 @@ final class TopologyRepository
             'icon' => asset($d->icon),
         ])->all();
 
-        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts);
+        $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts, $groupNames, $deviceGroups);
         $graph['sources'] = $this->config->includeMac() ? ['LLDP/CDP', 'ARP/MAC'] : ['LLDP/CDP'];
 
         return $graph;

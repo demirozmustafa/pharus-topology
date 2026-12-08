@@ -21,7 +21,32 @@
         </div>
 
         <div class="panel panel-default">
-            <div class="panel-heading"><strong>Site birleştirme</strong></div>
+            <div class="panel-heading"><strong>Gruplama</strong></div>
+            <div class="panel-body">
+                <div class="form-group">
+                    <label class="col-sm-4 control-label" for="pt-grouping">Varsayılan gruplama</label>
+                    <div class="col-sm-6">
+                        <select id="pt-grouping" name="settings[default_grouping]" class="form-control">
+                            <option value="group" @selected($values['default_grouping'] == 'group')>LibreNMS cihaz grupları</option>
+                            <option value="cluster" @selected($values['default_grouping'] == 'cluster')>Bağlantı kümeleri (LLDP/CDP ile birbirine bağlı cihazlar)</option>
+                            <option value="location" @selected($values['default_grouping'] == 'location')>Lokasyon alanı</option>
+                            <option value="none" @selected($values['default_grouping'] == 'none')>Gruplama yok</option>
+                        </select>
+                        <span class="help-block">Topoloji ekranında "Grupla" menüsünden her an değiştirilebilir.</span>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="col-sm-4 control-label" for="pt-group-ignore">Kutu olarak kullanılmayacak gruplar (regex)</label>
+                    <div class="col-sm-8">
+                        <input id="pt-group-ignore" type="text" name="settings[group_ignore]" value="{{ $values['group_ignore'] }}" class="form-control" style="font-family: monospace">
+                        <span class="help-block">Firewalls, ESXi Server gibi işlev grupları. Bir cihaz birden çok gruptaysa en dar grubunun kutusuna girer; buradaki gruplar yalnızca cihazın başka grubu yoksa kullanılır.</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong>Site birleştirme (lokasyona göre gruplamada)</strong></div>
             <div class="panel-body">
                 <p class="text-muted">
                     Lokasyonlar haritada site kutusu olur. Büyük/küçük harf, boşluk ve tire farkı zaten tek sitede toplanır;

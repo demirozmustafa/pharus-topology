@@ -5,6 +5,7 @@ namespace Arya\PharusTopology\Http;
 use Arya\PharusTopology\Topology\Config;
 use Arya\PharusTopology\Topology\GraphAssembler;
 use Arya\PharusTopology\Topology\LayoutStore;
+use Arya\PharusTopology\Topology\MapStore;
 use Arya\PharusTopology\Topology\TopologyRepository;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -23,6 +24,8 @@ class TopologyController extends Controller
         'noc.css' => 'text/css',
         'neighbors.js' => 'application/javascript',
         'icons.js' => 'application/javascript',
+        'export.js' => 'application/javascript',
+        'jszip.min.js' => 'application/javascript',
         'cytoscape.min.js' => 'application/javascript',
         'cytoscape-svg.js' => 'application/javascript',
         'layout-base.js' => 'application/javascript',
@@ -41,8 +44,13 @@ class TopologyController extends Controller
         return view(Config::PLUGIN_NAME . '::page', [
             'title' => 'Topoloji',
             'canEdit' => Gate::allows('admin'),
+            'canMap' => Gate::allows('global-read'),
+            'mapId' => (string) $request->query('map', ''),
+            'maps' => array_map(fn ($m) => ['id' => $m['id'], 'name' => $m['name'], 'updated_at' => $m['updated_at'], 'created_by' => $m['created_by'] ?? ''], $this->maps()->all()),
             'refresh' => $config->refreshSeconds(),
-            'focus' => (string) $request->query('device', ''),
+            'grouping' => $config->defaultGrouping(),
+            'focus' => (string) (int) $request->query('device', 0) ?: '',
+            'depth' => (int) $request->query('depth', 2),
             'version' => self::version(),
         ]);
     }
@@ -155,6 +163,43 @@ class TopologyController extends Controller
         return response()->json(['reset' => true]);
     }
 
+    public function showMap(string $id): JsonResponse
+    {
+        $map = $this->maps()->find($id);
+        abort_unless($map !== null, 404, 'Harita bulunamadı.');
+
+        return response()->json($map);
+    }
+
+    public function saveMap(Request $request): JsonResponse
+    {
+        abort_unless(Gate::allows('global-read'), 403, 'Harita kaydetmek için global okuma yetkisi gerekir.');
+        $v = $request->validate([
+            'id' => 'nullable|string|max:20',
+            'name' => 'required|string|max:120',
+            'state' => 'present|array',
+            'positions' => 'present|array',
+        ]);
+        if (! empty($v['id'])) {
+            $existing = $this->maps()->find($v['id']);
+            abort_unless($existing !== null, 404, 'Harita bulunamadı.');
+            abort_unless(Gate::allows('admin') || ($existing['created_by'] ?? '') === $request->user()->username, 403, 'Bu haritayı yalnızca oluşturan ya da yönetici değiştirebilir.');
+        }
+        $map = $this->maps()->save($v['id'] ?? null, $v['name'], $v['state'], $v['positions'], (string) $request->user()->username);
+
+        return response()->json(['id' => $map['id'], 'name' => $map['name']]);
+    }
+
+    public function deleteMap(Request $request, string $id): JsonResponse
+    {
+        $existing = $this->maps()->find($id);
+        abort_unless($existing !== null, 404, 'Harita bulunamadı.');
+        abort_unless(Gate::allows('admin') || ($existing['created_by'] ?? '') === $request->user()->username, 403, 'Bu haritayı yalnızca oluşturan ya da yönetici silebilir.');
+        $this->maps()->delete($id);
+
+        return response()->json(['deleted' => true]);
+    }
+
     public function asset(string $file): BinaryFileResponse
     {
         abort_unless(isset(self::ASSETS[$file]), 404);
@@ -182,6 +227,11 @@ class TopologyController extends Controller
     private function repository(): TopologyRepository
     {
         return new TopologyRepository($this->config());
+    }
+
+    private function maps(): MapStore
+    {
+        return new MapStore(storage_path('app/pharus-topology'));
     }
 
     private function layouts(): LayoutStore

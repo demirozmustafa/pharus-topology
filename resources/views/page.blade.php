@@ -10,13 +10,17 @@
 <div class="pt" id="pt-app">
     <div class="pt-head">
         <div class="pt-title">
-            <h1>Ağ topolojisi</h1>
+            <h1 id="pt-title">Ağ topolojisi</h1>
             <div class="pt-sub" id="pt-sub">LLDP / CDP komşulukları yükleniyor…</div>
         </div>
         <div class="pt-spacer"></div>
+        <div class="pt-menu">
+            <button type="button" class="pt-btn" id="pt-maps" aria-haspopup="true"><span id="pt-maps-label">Haritalar</span> ▾</button>
+            <div class="pt-menu-list pt-maps-list" id="pt-maps-list" hidden></div>
+        </div>
         <div class="pt-seg" role="group" aria-label="Görünüm">
             <button type="button" data-view="layered" class="is-on">Katmanlı</button>
-            <button type="button" data-view="location">Lokasyon</button>
+            <button type="button" data-view="location">Kompakt</button>
             <button type="button" data-view="free">Serbest</button>
         </div>
         @if($canEdit)
@@ -26,6 +30,8 @@
         <div class="pt-menu">
             <button type="button" class="pt-btn" id="pt-export" aria-haspopup="true" aria-expanded="false">Dışa aktar</button>
             <div class="pt-menu-list" id="pt-export-list" hidden>
+                <button type="button" data-export="vsdx">Visio (.vsdx)</button>
+                <button type="button" data-export="drawio">draw.io (.drawio)</button>
                 <button type="button" data-export="png">PNG görüntü</button>
                 <button type="button" data-export="svg">SVG çizim</button>
                 <button type="button" data-export="json">JSON veri</button>
@@ -35,7 +41,14 @@
     </div>
 
     <div class="pt-filters">
-        <span class="pt-flabel">Site</span>
+        <label class="pt-flabel" for="pt-groupby">Grupla</label>
+        <select id="pt-groupby" class="pt-select">
+            <option value="group">Cihaz grubu</option>
+            <option value="cluster">Bağlantı kümesi</option>
+            <option value="location">Lokasyon</option>
+            <option value="none">Gruplama yok</option>
+        </select>
+        <span class="pt-flabel" id="pt-group-label">Grup</span>
         <div class="pt-chips" id="pt-sites"></div>
     </div>
     <div class="pt-filters">
@@ -55,6 +68,7 @@
 
     <div class="pt-body">
         <div class="pt-mapwrap">
+            <div class="pt-ego" id="pt-ego" hidden></div>
             <div id="pt-cy" class="pt-cy" aria-label="Topoloji haritası"></div>
             <div class="pt-trace" id="pt-trace" hidden></div>
             <div class="pt-zoom" role="group" aria-label="Yakınlaştırma">
@@ -74,7 +88,7 @@
                 <span><i class="lg lg-oob"></i>OOB / yönetim</span>
                 <span><i class="lg lg-ext"></i>Dış komşu</span>
                 <span class="pt-spacer"></span>
-                <span class="pt-hint">Tekerlek: yakınlaştır · Sürükle: taşı · Çift tık: cihaz sayfası</span>
+                <span class="pt-hint">Tekerlek: yakınlaştır · Sürükle: taşı · Çift tık: cihazın topolojisi</span>
             </div>
         </div>
         <aside class="pt-panel" id="pt-panel" aria-live="polite"></aside>
@@ -86,8 +100,15 @@
     'saveUrl' => route('pharus-topology.layout.save'),
     'resetUrl' => route('pharus-topology.layout.reset'),
     'canEdit' => $canEdit,
+    'canMap' => $canMap,
+    'mapsUrl' => url('plugin/topology/maps'),
+    'maps' => $maps,
+    'mapId' => $mapId,
+    'user' => auth()->user()->username ?? '',
     'refresh' => $refresh,
     'focus' => $focus,
+    'depth' => $depth,
+    'grouping' => $grouping,
 ], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) !!}</script>
 @endsection
 
@@ -98,5 +119,7 @@
     <script src="{{ route('pharus-topology.asset', ['file' => 'cose-base.js']) }}?v={{ $version }}"></script>
     <script src="{{ route('pharus-topology.asset', ['file' => 'cytoscape-fcose.js']) }}?v={{ $version }}"></script>
     <script src="{{ route('pharus-topology.asset', ['file' => 'icons.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'jszip.min.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'export.js']) }}?v={{ $version }}"></script>
     <script src="{{ route('pharus-topology.asset', ['file' => 'topology.js']) }}?v={{ $version }}"></script>
 @endpush

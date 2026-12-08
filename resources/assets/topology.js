@@ -12,7 +12,7 @@
     var C = { ok: '#4FAF5A', warn: '#F2A93B', crit: '#F0524F', accent: '#3BA3E0', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
     var S = {
         view: 'layered', data: null, cy: null, sitesOff: {}, onlyProblems: false, hideOob: false, hideExternal: false,
-        allLabels: false, showIsolated: false, showAllSites: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
+        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, showAllSites: false, dirty: false, selected: null, trace: null, timer: null, firstLoad: true
     };
     var $ = function (id) { return document.getElementById(id); };
     var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -57,11 +57,72 @@
         return null;
     }
 
+    // ---------- Gruplama ----------
+    // group: LibreNMS cihaz grupları · cluster: bağlantı kümeleri · location: lokasyon alanı · none: kutu yok
+    function groupList() {
+        var d = S.data;
+        if (S.groupBy === 'group') { return d.groups || []; }
+        if (S.groupBy === 'cluster') { return d.clusters || []; }
+        if (S.groupBy === 'location') { return d.sites; }
+        return [{ id: '_all', name: 'Tüm ağ' }];
+    }
+    function groupKeys(n) {
+        if (S.groupBy === 'group') { return n.groups && n.groups.length ? n.groups : ['g0']; }
+        if (S.groupBy === 'cluster') { return [n.cluster]; }
+        if (S.groupBy === 'location') { return [n.site]; }
+        return ['_all'];
+    }
+    function groupOf(n) {
+        var keys = groupKeys(n);
+        for (var i = 0; i < keys.length; i++) { if (!S.sitesOff[keys[i]]) { return keys[i]; } }
+        return null;
+    }
+    function groupName(id) {
+        var l = groupList();
+        for (var i = 0; i < l.length; i++) { if (l[i].id === id) { return l[i].name; } }
+        return id;
+    }
+
+    // Bir cihazın çevresi: LLDP/CDP (+ ayarlıysa ARP/MAC) ile N atlamaya kadar
+    function egoSet(centerId, depth) {
+        var d = S.data, adj = {};
+        d.edges.forEach(function (e) {
+            if (S.hideOob && e.oob) { return; }
+            (adj[e.source] = adj[e.source] || []).push(e);
+            (adj[e.target] = adj[e.target] || []).push(e);
+        });
+        var dist = {}, q = [centerId];
+        dist[centerId] = 0;
+        while (q.length) {
+            var cur = q.shift();
+            if (dist[cur] >= depth) { continue; }
+            (adj[cur] || []).forEach(function (e) {
+                var o = e.source === cur ? e.target : e.source, on = nodeById(o);
+                if (!on || dist[o] !== undefined || (S.hideExternal && on.external) || S.hidden[o]) { return; }
+                dist[o] = dist[cur] + 1;
+                q.push(o);
+            });
+        }
+        var nodes = {}, edges = [];
+        Object.keys(dist).forEach(function (id) {
+            var n = nodeById(id);
+            n._g = groupOf(n) || groupKeys(n)[0];
+            n._hop = dist[id];
+            nodes[id] = n;
+        });
+        d.edges.forEach(function (e) { if (nodes[e.source] && nodes[e.target] && !(S.hideOob && e.oob)) { edges.push(e); } });
+        return { nodes: nodes, edges: edges };
+    }
+
     // ---------- Filtre ----------
     function visibleSet() {
+        if (S.ego && nodeById(S.ego)) { return egoSet(S.ego, S.egoDepth); }
         var d = S.data, nodes = {}, edges = [];
         d.nodes.forEach(function (n) {
-            if (S.sitesOff[n.site]) { return; }
+            if (S.hidden[n.id]) { return; }
+            var g = groupOf(n);
+            if (g === null) { return; }
+            n._g = g;
             if (S.hideExternal && n.external) { return; }
             if (S.hideOob && n.layer === 'OOB') { return; }
             nodes[n.id] = n;
@@ -97,9 +158,13 @@
 
     function layeredPositions(vis, perSite) {
         var layers = S.data.layers.map(function (l) { return l.id; });
-        var sites = S.data.sites.map(function (s) { return s.id; }).filter(function (id) {
-            return Object.keys(vis.nodes).some(function (n) { return vis.nodes[n].site === id; });
-        });
+        var present = {};
+        Object.keys(vis.nodes).forEach(function (n) { present[vis.nodes[n]._g] = 1; });
+        var sites = groupList().map(function (s) { return s.id; }).filter(function (id) { return present[id]; });
+        if (S.ego && nodeById(S.ego)) { // merkez cihazın grubu önce
+            var cg = nodeById(S.ego)._g;
+            sites = [cg].concat(sites.filter(function (x) { return x !== cg; }));
+        }
         var adj = {};
         vis.edges.forEach(function (e) {
             (adj[e.source] = adj[e.source] || []).push(e.target);
@@ -108,8 +173,8 @@
         var grid = {}; // site -> layer -> [ids]
         Object.keys(vis.nodes).forEach(function (id) {
             var n = vis.nodes[id];
-            grid[n.site] = grid[n.site] || {};
-            (grid[n.site][n.layer] = grid[n.site][n.layer] || []).push(id);
+            grid[n._g] = grid[n._g] || {};
+            (grid[n._g][n.layer] = grid[n._g][n.layer] || []).push(id);
         });
         sites.forEach(function (s) {
             layers.forEach(function (l) {
@@ -230,24 +295,24 @@
         if (e.l3) { c.push('l3'); }
         if (e.count > 1) { c.push('bundle'); }
         var a = nodeById(e.source), b = nodeById(e.target);
-        if (S.view !== 'free' && a && b && a.layer === b.layer && a.site === b.site) { c.push('samerow'); }
+        if (S.view !== 'free' && a && b && a.layer === b.layer && a._g === b._g) { c.push('samerow'); }
         if (S.allLabels || e.state !== 'up' || e.count > 1 || e.inter_site) { c.push('lbl'); }
         return c.join(' ');
     }
 
     function elements(vis) {
-        var els = [], compound = S.view !== 'free', sitesUsed = {};
+        var els = [], compound = S.view !== 'free' && S.groupBy !== 'none', sitesUsed = {};
         Object.keys(vis.nodes).forEach(function (id) {
             var n = vis.nodes[id];
-            sitesUsed[n.site] = true;
+            sitesUsed[n._g] = true;
             els.push({
                 group: 'nodes',
-                data: { id: id, label: nodeLabel(n), status: n.status, icon: nodeIcon(n), parent: compound ? 'site:' + n.site : undefined },
-                classes: 's-' + n.status + (n.external ? ' external' : '')
+                data: { id: id, label: nodeLabel(n), status: n.status, icon: nodeIcon(n), parent: compound ? 'site:' + n._g : undefined },
+                classes: 's-' + n.status + (n.external ? ' external' : '') + (S.ego === id ? ' ego' : '')
             });
         });
         if (compound) {
-            S.data.sites.forEach(function (s) {
+            groupList().forEach(function (s) {
                 if (sitesUsed[s.id]) {
                     els.push({ group: 'nodes', data: { id: 'site:' + s.id, label: s.name.toLocaleUpperCase('tr') }, classes: 'site' });
                 }
@@ -274,6 +339,7 @@
         { selector: 'node.s-down', style: { 'border-color': C.crit, 'border-width': 3, 'background-color': '#3A1A1E' } },
         { selector: 'node.s-maintenance', style: { 'border-color': C.site, 'border-style': 'dashed' } },
         { selector: 'node.external', style: { 'background-opacity': 0, 'border-width': 1, 'border-style': 'dashed', 'border-color': '#3A4A66', 'background-width': 40, 'background-height': 40, 'color': '#A7B3C7', 'font-weight': 500 } },
+        { selector: 'node.ego', style: { 'border-color': C.accent, 'border-width': 3.5, 'width': 62, 'height': 62, 'background-color': '#17304A' } },
         { selector: 'node.site', style: {
             'shape': 'round-rectangle', 'background-color': '#1787C9', 'background-opacity': 0.05,
             'border-width': 1, 'border-style': 'dashed', 'border-color': '#2C3B55', 'padding': 34,
@@ -313,7 +379,7 @@
             S.viewport = { zoom: S.cy.zoom(), pan: Object.assign({}, S.cy.pan()) };
         }
         if (S.cy) { S.cy.destroy(); }
-        var saved = S.data.positions || {};
+        var saved = S.map ? (S.map.positions || {}) : (S.data.positions || {});
         var cy = S.cy = cytoscape({
             container: $('pt-cy'), elements: elements(vis), style: style,
             minZoom: 0.08, maxZoom: 3, wheelSensitivity: 0.25, boxSelectionEnabled: false,
@@ -358,7 +424,10 @@
         cy.fit(undefined, 40);
         if (cy.zoom() >= 0.5) { return; }
         var best = null;
-        cy.nodes('.site').forEach(function (p) { if (!best || p.children().length > best.children().length) { best = p; } });
+        cy.nodes('.site').forEach(function (p) {
+            if (/^site:(g0|__none)$/.test(p.id())) { return; } // "Grupsuz" / "Lokasyonsuz" kutusuna odaklanma
+            if (!best || p.children().length > best.children().length) { best = p; }
+        });
         if (best) { cy.fit(best, 40); if (cy.zoom() > 1.1) { cy.zoom({ level: 1.1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); } }
     }
 
@@ -398,13 +467,13 @@
         });
         cy.on('dbltap', 'node', function (ev) {
             var n = nodeById(ev.target.id());
-            if (n && n.url) { window.location.href = n.url; }
+            if (n && !n.external) { enterEgo(n.id); }
         });
         cy.on('mouseover', 'edge', function (ev) { ev.target.addClass('hover'); });
         cy.on('mouseout', 'edge', function (ev) { ev.target.removeClass('hover'); });
         cy.on('mouseover', 'node', function (ev) { if (!ev.target.hasClass('site')) { $('pt-cy').style.cursor = 'pointer'; } });
         cy.on('mouseout', 'node', function () { $('pt-cy').style.cursor = ''; });
-        cy.on('dragfree', 'node', function () { if (cfg.canEdit) { setDirty(true); } });
+        cy.on('dragfree', 'node', function () { if (S.map) { markMapDirty(); } else if (cfg.canEdit) { setDirty(true); } });
     }
 
     function setDirty(v) {
@@ -488,6 +557,13 @@
                 showPanel();
             });
         });
+        p.querySelectorAll('[data-unhide]').forEach(function (b) {
+            b.addEventListener('click', function () { delete S.hidden[b.getAttribute('data-unhide')]; markMapDirty(); render(false); });
+        });
+        var hb = p.querySelector('[data-hide]');
+        if (hb) { hb.addEventListener('click', function () { S.hidden[hb.getAttribute('data-hide')] = true; S.selected = null; markMapDirty(); render(true); renderChrome(); }); }
+        var eb = p.querySelector('[data-ego]');
+        if (eb) { eb.addEventListener('click', function () { enterEgo(eb.getAttribute('data-ego')); }); }
         var tb = p.querySelector('[data-trace]');
         if (tb) { tb.addEventListener('click', function () { startTrace(tb.getAttribute('data-trace')); }); }
     }
@@ -506,6 +582,10 @@
         h += '<dt>Lokasyon</dt><dd>' + esc(n.location || 'Lokasyonsuz') + '</dd>';
         h += '<dt>Katman</dt><dd>' + esc(layerName(n.layer)) + '</dd>';
         if (window.PharusIcons) { h += '<dt>Tip</dt><dd>' + esc(window.PharusIcons.labels[n.kind] || n.kind) + '</dd>'; }
+        if (!n.external && n.groups) {
+            var gl = (S.data.groups || []).filter(function (g) { return n.groups.indexOf(g.id) >= 0; }).map(function (g) { return g.name; });
+            h += '<dt>Gruplar</dt><dd>' + esc(gl.join(', ') || 'Grupsuz') + '</dd>';
+        }
         if (!n.external) { h += '<dt>Alarmlar</dt><dd>' + (n.alerts.critical || 0) + ' kritik · ' + (n.alerts.warning || 0) + ' uyarı</dd>'; }
         h += '</dl>';
 
@@ -522,6 +602,9 @@
                 '<span class="pt-nb-main"><span class="pt-nb-name">' + esc(other.name) + '</span><span class="pt-mono pt-muted">' + esc(ports) + '</span></span>' +
                 '<span class="pt-mono">' + esc(right) + '</span></div>';
         });
+        if (n.location_mismatch) {
+            h += '<div class="pt-alert">Lokasyon kaydı "' + esc(n.location || 'boş') + '", ancak bağlı olduğu cihazların çoğu "' + esc(n.location_mismatch) + '" lokasyonunda. Kaydı kontrol edin.</div>';
+        }
         var problems = es.filter(function (e) { return e.state !== 'up'; });
         if (n.status === 'down') { h += '<div class="pt-alert is-crit">Cihaz erişilemiyor (Pharus: down).</div>'; }
         else if (problems.length) {
@@ -530,7 +613,10 @@
         }
         h += '<div class="pt-actions">';
         if (n.url) { h += '<a class="pt-btn pt-btn-primary" href="' + esc(n.url) + '">Cihaz sayfası</a>'; }
-        h += '<button type="button" class="pt-btn" data-trace="' + esc(n.id) + '">Yolu izle</button></div>';
+        if (!n.external && S.ego !== n.id) { h += '<button type="button" class="pt-btn" data-ego="' + esc(n.id) + '">Bu cihazın topolojisi</button>'; }
+        h += '<button type="button" class="pt-btn" data-trace="' + esc(n.id) + '">Yolu izle</button>';
+        if (S.ego !== n.id) { h += '<button type="button" class="pt-btn pt-btn-ghost" data-hide="' + esc(n.id) + '" title="Bu görünümden / haritadan çıkar">Haritadan çıkar</button>'; }
+        h += '</div>';
         return h;
     }
     function rank(s) { return { down: 5, critical: 4, degraded: 3, warning: 2, up: 0 }[s] || 0; }
@@ -563,7 +649,7 @@
         var d = S.data, s = d.summary;
         var h = '<h2>Özet</h2><div class="pt-muted" style="margin-top:4px">Bir cihaza ya da linke tıklayın.</div>';
         h += '<dl class="pt-dl"><dt>Cihaz</dt><dd>' + s.devices + ' (' + s.devices_down + ' down)</dd><dt>Komşuluk</dt><dd>' + s.edges + ' kenar · ' + s.links + ' fiziksel link</dd>' +
-            '<dt>Dış komşu</dt><dd>' + s.external + '</dd><dt>Site</dt><dd>' + d.sites.length + '</dd></dl>';
+            '<dt>Dış komşu</dt><dd>' + s.external + '</dd><dt>Cihaz grubu</dt><dd>' + (d.groups || []).filter(function (g) { return g.id !== 'g0'; }).length + '</dd></dl>';
         var probs = d.edges.filter(function (e) { return e.state !== 'up'; }).sort(function (a, b) { return rank(b.state) - rank(a.state); });
         var downNodes = d.nodes.filter(function (n) { return n.status === 'down'; });
         h += '<h3>Sorunlar (' + (probs.length + downNodes.length) + ')</h3>';
@@ -571,6 +657,21 @@
         downNodes.forEach(function (n) {
             h += '<button type="button" class="pt-problem" data-go="' + esc(n.id) + '"><span class="pt-badge-s st-down">Down</span> <strong>' + esc(n.name) + '</strong><div class="pt-muted">' + esc(n.location) + '</div></button>';
         });
+        var hiddenIds = Object.keys(S.hidden).filter(function (k) { return S.hidden[k] && nodeById(k); });
+        if (hiddenIds.length) {
+            h += '<h3>Haritadan çıkarılanlar (' + hiddenIds.length + ')</h3>';
+            hiddenIds.forEach(function (k) {
+                h += '<button type="button" class="pt-problem" data-unhide="' + esc(k) + '"><strong>' + esc(nodeById(k).name) + '</strong> <span class="pt-muted">· geri ekle</span></button>';
+            });
+        }
+        var mism = d.nodes.filter(function (n) { return n.location_mismatch; });
+        if (mism.length) {
+            h += '<h3>Lokasyon kaydı tutarsız (' + mism.length + ')</h3><div class="pt-muted" style="margin-bottom:4px">Bağlı olduğu cihazlarla farklı lokasyonda görünen cihazlar.</div>';
+            mism.slice(0, 30).forEach(function (n) {
+                h += '<button type="button" class="pt-problem" data-go="' + esc(n.id) + '"><strong>' + esc(n.name) + '</strong><div class="pt-muted">' + esc(n.location || 'boş') + ' → ' + esc(n.location_mismatch) + '</div></button>';
+            });
+            h += '<h3>Link sorunları</h3>';
+        }
         probs.slice(0, 40).forEach(function (e) {
             h += '<button type="button" class="pt-problem" data-edge="' + esc(e.id) + '"><span class="pt-badge-s st-' + esc(e.state) + '">' + esc(stateText(e.state)) + '</span> <strong>' +
                 esc(nodeById(e.source).name) + ' ↔ ' + esc(nodeById(e.target).name) + '</strong><div class="pt-muted pt-mono">' + esc(edgeLabel(e)) + '</div></button>';
@@ -591,17 +692,21 @@
         d.nodes.forEach(function (n) {
             if (n.external) { return; }
             if (!S.showIsolated && !linkedIds[n.id]) { return; }
-            counts[n.site] = (counts[n.site] || 0) + 1;
+            groupKeys(n).forEach(function (k) { counts[k] = (counts[k] || 0) + 1; });
         });
-        var list = d.sites.filter(function (st) { return counts[st.id]; })
-            .sort(function (a, b) { return counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'tr'); });
+        $('pt-group-label').textContent = { group: 'Grup', cluster: 'Küme', location: 'Lokasyon', none: 'Grup' }[S.groupBy];
+        var list = groupList().filter(function (st) { return counts[st.id] && st.id !== '_all'; })
+            .sort(function (a, b) {
+                var la = a.id === 'g0' || a.id === '__none', lb = b.id === 'g0' || b.id === '__none';
+                return (la - lb) || counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'tr');
+            });
         var LIMIT = 12, shown = S.showAllSites ? list : list.slice(0, LIMIT);
         var html = shown.map(function (st) {
-            return '<button type="button" class="pt-chip' + (S.sitesOff[st.id] ? '' : ' is-on') + '" data-site="' + esc(st.id) + '" aria-pressed="' + (!S.sitesOff[st.id]) + '" title="Alt/Option + tık: yalnızca bu site">' +
+            return '<button type="button" class="pt-chip' + (S.sitesOff[st.id] ? '' : ' is-on') + '" data-site="' + esc(st.id) + '" aria-pressed="' + (!S.sitesOff[st.id]) + '" title="Alt/Option + tık: yalnızca bu grup">' +
                 esc(st.name) + ' <span class="pt-muted">' + counts[st.id] + '</span>' + (st.problems ? '<span class="pt-badge">' + st.problems + '</span>' : '') + '</button>';
         }).join('');
         if (list.length > LIMIT) {
-            html += '<button type="button" class="pt-chip pt-chip-more" data-sites-more>' + (S.showAllSites ? 'Daha az göster' : '+ ' + (list.length - LIMIT) + ' site') + '</button>';
+            html += '<button type="button" class="pt-chip pt-chip-more" data-sites-more>' + (S.showAllSites ? 'Daha az göster' : '+ ' + (list.length - LIMIT) + ' daha') + '</button>';
         }
         if (Object.keys(S.sitesOff).some(function (k) { return S.sitesOff[k]; })) {
             html += '<button type="button" class="pt-chip pt-chip-more" data-sites-all>Tümünü göster</button>';
@@ -611,7 +716,7 @@
             b.addEventListener('click', function (ev) {
                 var id = b.getAttribute('data-site');
                 if (ev.altKey || ev.metaKey) { // yalnızca bu site
-                    d.sites.forEach(function (x) { S.sitesOff[x.id] = x.id !== id; });
+                    groupList().forEach(function (x) { S.sitesOff[x.id] = x.id !== id; });
                 } else { S.sitesOff[id] = !S.sitesOff[id]; }
                 renderChrome(); render(false);
             });
@@ -637,7 +742,53 @@
     }
 
     function applyFocus() {
-        if (cfg.focus) { setTimeout(function () { focusNode('d' + cfg.focus); }, 50); }
+        if (cfg.mapId) { openMap(cfg.mapId); return; }
+        if (cfg.focus && nodeById('d' + cfg.focus)) {
+            S.egoDepth = Math.min(3, Math.max(1, parseInt(cfg.depth, 10) || 2));
+            enterEgo('d' + cfg.focus);
+        }
+    }
+
+    function enterEgo(id) {
+        S.ego = id;
+        markMapDirty();
+        S.selected = { type: 'node', id: id };
+        syncUrl();
+        renderEgoBar();
+        render(false);
+    }
+    function exitEgo() {
+        var last = S.ego;
+        S.ego = null;
+        syncUrl();
+        renderEgoBar();
+        render(false);
+        if (last) { setTimeout(function () { focusNode(last); }, 30); }
+    }
+    function syncUrl() {
+        try {
+            var u = new URL(window.location.href);
+            if (S.ego) { u.searchParams.set('device', S.ego.slice(1)); u.searchParams.set('depth', S.egoDepth); }
+            else { u.searchParams.delete('device'); u.searchParams.delete('depth'); }
+            if (S.map) { u.searchParams.set('map', S.map.id); u.searchParams.delete('device'); u.searchParams.delete('depth'); } else { u.searchParams.delete('map'); }
+            window.history.replaceState(null, '', u.toString());
+        } catch (e) { /* eski tarayıcı */ }
+    }
+    function renderEgoBar() {
+        var bar = $('pt-ego');
+        if (!S.ego || !nodeById(S.ego)) { bar.hidden = true; return; }
+        var n = nodeById(S.ego);
+        bar.hidden = false;
+        bar.innerHTML = '<strong>' + esc(n.name) + '</strong> çevresi' +
+            '<span class="pt-ego-sep"></span>Derinlik ' + [1, 2, 3].map(function (k) {
+                return '<button type="button" class="pt-chip' + (S.egoDepth === k ? ' is-on' : '') + '" data-depth="' + k + '">' + k + ' atlama</button>';
+            }).join('') +
+            '<span class="pt-ego-sep"></span>' + (n.url ? '<a class="pt-btn" href="' + esc(n.url) + '">Cihaz sayfası</a>' : '') +
+            '<button type="button" class="pt-btn pt-btn-light" id="pt-ego-exit">Tüm ağa dön</button>';
+        bar.querySelectorAll('[data-depth]').forEach(function (b) {
+            b.addEventListener('click', function () { S.egoDepth = parseInt(b.getAttribute('data-depth'), 10); syncUrl(); renderEgoBar(); render(false); });
+        });
+        $('pt-ego-exit').addEventListener('click', exitEgo);
     }
 
     // ---------- Düğmeler ----------
@@ -646,6 +797,7 @@
             if (S.view === b.getAttribute('data-view')) { return; }
             if (S.dirty && !window.confirm('Kaydedilmemiş yerleşim değişiklikleri kaybolacak. Devam edilsin mi?')) { return; }
             S.view = b.getAttribute('data-view');
+            markMapDirty();
             document.querySelectorAll('[data-view]').forEach(function (x) { x.classList.toggle('is-on', x === b); });
             load(false);
         });
@@ -657,6 +809,7 @@
             b.classList.toggle('is-on', S[k]);
             b.setAttribute('aria-pressed', S[k]);
             if (k === 'showIsolated') { renderChrome(); }
+            markMapDirty();
             // Görünen cihaz kümesi değişince yerleşimi baştan hesapla; yalnızca etiket değişince yerinde kal
             render(k === 'allLabels');
         });
@@ -676,6 +829,7 @@
     var save = $('pt-save');
     if (save) {
         save.addEventListener('click', function () {
+            if (S.map) { saveMap(S.map.id, S.map.name); return; }
             var positions = {};
             S.cy.nodes(':childless').forEach(function (n) { positions[n.id()] = n.position(); });
             Object.assign(positions, Object.assign({}, S.data.positions || {}, positions));
@@ -713,9 +867,21 @@
             var kind = b.getAttribute('data-export'), stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
             if (kind === 'png') { download(S.cy.png({ full: true, scale: 2, bg: '#0E1626', output: 'blob' }), 'topoloji-' + stamp + '.png'); }
             if (kind === 'svg' && S.cy.svg) { download(new Blob([S.cy.svg({ full: true, bg: '#0E1626' })], { type: 'image/svg+xml' }), 'topoloji-' + stamp + '.svg'); }
+            var title = (S.map ? S.map.name : (S.ego && nodeById(S.ego) ? nodeById(S.ego).name + ' topolojisi' : 'Ağ topolojisi'));
+            if (kind === 'vsdx' && window.PharusExport) {
+                notify('Visio dosyası hazırlanıyor…', 'success');
+                window.PharusExport.vsdx(S.cy, S.data, title).then(function (b) { download(b, fileName(title) + '.vsdx'); })
+                    .catch(function (e) { notify('Visio dışa aktarma başarısız: ' + e.message, 'error'); });
+            }
+            if (kind === 'drawio' && window.PharusExport) {
+                window.PharusExport.drawio(S.cy, S.data, title).then(function (x) { download(new Blob([x], { type: 'application/xml' }), fileName(title) + '.drawio'); });
+            }
             if (kind === 'json') { download(new Blob([JSON.stringify(S.data, null, 2)], { type: 'application/json' }), 'topoloji-' + stamp + '.json'); }
         });
     });
+    function fileName(t) {
+        return String(t).replace(/[^\p{L}\p{N} _.-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'topoloji';
+    }
     function download(blob, name) {
         var a = document.createElement('a');
         a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
@@ -724,6 +890,118 @@
     function notify(msg, type) {
         if (window.toastr) { window.toastr[type === 'error' ? 'error' : 'success'](msg); } else { $('pt-sub').textContent = msg; }
     }
+
+    // ---------- Kayıtlı haritalar ----------
+    function currentState() {
+        return { groupBy: S.groupBy, sitesOff: S.sitesOff, onlyProblems: S.onlyProblems, hideOob: S.hideOob, hideExternal: S.hideExternal,
+            showIsolated: S.showIsolated, allLabels: S.allLabels, ego: S.ego, egoDepth: S.egoDepth, view: S.view,
+            hidden: Object.keys(S.hidden).filter(function (k) { return S.hidden[k]; }) };
+    }
+    function applyState(st) {
+        S.groupBy = st.groupBy || 'group';
+        S.sitesOff = st.sitesOff && !Array.isArray(st.sitesOff) ? st.sitesOff : {};
+        ['onlyProblems', 'hideOob', 'hideExternal', 'showIsolated', 'allLabels'].forEach(function (k) { S[k] = !!st[k]; });
+        S.ego = st.ego || null;
+        S.egoDepth = st.egoDepth || 2;
+        S.view = st.view || 'layered';
+        S.hidden = {};
+        (st.hidden || []).forEach(function (k) { S.hidden[k] = true; });
+        $('pt-groupby').value = S.groupBy;
+        document.querySelectorAll('[data-toggle]').forEach(function (b) { var k = b.getAttribute('data-toggle'); b.classList.toggle('is-on', !!S[k]); });
+        document.querySelectorAll('[data-view]').forEach(function (x) { x.classList.toggle('is-on', x.getAttribute('data-view') === S.view); });
+    }
+    function markMapDirty() {
+        if (S.map) { S.mapDirty = true; renderMapBar(); }
+    }
+    function renderMapBar() {
+        var t = $('pt-title'), btn = $('pt-maps-label');
+        t.textContent = S.map ? S.map.name : 'Ağ topolojisi';
+        btn.textContent = S.map ? 'Harita: ' + S.map.name + (S.mapDirty ? ' •' : '') : 'Haritalar';
+        var list = $('pt-maps-list');
+        var h = '';
+        if (cfg.canMap) {
+            h += '<button type="button" data-map-act="new">+ Bu görünümü yeni harita olarak kaydet</button>';
+            if (S.map) { h += '<button type="button" data-map-act="update">Haritayı güncelle' + (S.mapDirty ? ' (değişiklik var)' : '') + '</button><button type="button" data-map-act="delete">Haritayı sil</button>'; }
+        }
+        if (S.map) { h += '<button type="button" data-map-act="close">Haritayı kapat (tüm ağ)</button>'; }
+        h += '<div class="pt-menu-sep"></div>';
+        h += cfg.maps.length ? cfg.maps.map(function (m) {
+            return '<button type="button" data-map-open="' + esc(m.id) + '"' + (S.map && S.map.id === m.id ? ' class="is-on"' : '') + '>' + esc(m.name) + '<span class="pt-muted"> · ' + esc(m.created_by || '') + '</span></button>';
+        }).join('') : '<div class="pt-muted" style="padding:8px 10px">Henüz kayıtlı harita yok.</div>';
+        list.innerHTML = h;
+        list.querySelectorAll('[data-map-open]').forEach(function (b) { b.addEventListener('click', function () { list.hidden = true; openMap(b.getAttribute('data-map-open')); }); });
+        list.querySelectorAll('[data-map-act]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                list.hidden = true;
+                var a = b.getAttribute('data-map-act');
+                if (a === 'new') { saveMap(null); }
+                if (a === 'update') { saveMap(S.map.id, S.map.name); }
+                if (a === 'close') { closeMap(); }
+                if (a === 'delete') { deleteMap(); }
+            });
+        });
+    }
+    function positionsNow() {
+        var pos = {};
+        if (S.cy) { S.cy.nodes(':childless').forEach(function (n) { pos[n.id()] = n.position(); }); }
+        return pos;
+    }
+    function api(method, url, body) {
+        return fetch(url, { method: method, credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
+            body: body ? JSON.stringify(body) : undefined
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { throw new Error(j.message || ('HTTP ' + r.status)); } return j; });
+        });
+    }
+    function saveMap(id, name) {
+        if (!id) {
+            var suggested = S.ego && nodeById(S.ego) ? nodeById(S.ego).name + ' çevresi' : '';
+            name = window.prompt('Harita adı:', suggested);
+            if (!name || !name.trim()) { return; }
+        }
+        api('POST', cfg.mapsUrl, { id: id, name: name.trim(), state: currentState(), positions: positionsNow() }).then(function (r) {
+            var entry = { id: r.id, name: r.name, created_by: cfg.user, updated_at: new Date().toISOString() };
+            cfg.maps = cfg.maps.filter(function (m) { return m.id !== r.id; }).concat([entry]).sort(function (a, b) { return a.name.localeCompare(b.name, 'tr'); });
+            S.map = { id: r.id, name: r.name, positions: positionsNow() };
+            S.mapDirty = false;
+            syncUrl(); renderMapBar(); setDirty(false);
+            notify('Harita kaydedildi: ' + r.name, 'success');
+        }).catch(function (e) { notify('Kaydedilemedi: ' + e.message, 'error'); });
+    }
+    function openMap(id) {
+        api('GET', cfg.mapsUrl + '/' + encodeURIComponent(id)).then(function (m) {
+            S.map = { id: m.id, name: m.name, positions: m.positions || {} };
+            S.mapDirty = false;
+            applyState(m.state || {});
+            syncUrl(); renderMapBar(); renderEgoBar(); renderChrome(); render(false);
+        }).catch(function (e) { notify('Harita açılamadı: ' + e.message, 'error'); });
+    }
+    function closeMap() {
+        S.map = null; S.mapDirty = false;
+        applyState({ groupBy: cfg.grouping || 'group' });
+        syncUrl(); renderMapBar(); renderEgoBar(); renderChrome(); render(false);
+    }
+    function deleteMap() {
+        if (!S.map || !window.confirm('"' + S.map.name + '" haritası silinsin mi? Bu işlem geri alınamaz.')) { return; }
+        var id = S.map.id;
+        api('DELETE', cfg.mapsUrl + '/' + encodeURIComponent(id)).then(function () {
+            cfg.maps = cfg.maps.filter(function (m) { return m.id !== id; });
+            closeMap();
+            notify('Harita silindi', 'success');
+        }).catch(function (e) { notify('Silinemedi: ' + e.message, 'error'); });
+    }
+    var mapsBtn = $('pt-maps'), mapsList = $('pt-maps-list');
+    mapsBtn.addEventListener('click', function () { renderMapBar(); mapsList.hidden = !mapsList.hidden; });
+    document.addEventListener('click', function (ev) { if (!mapsBtn.contains(ev.target) && !mapsList.contains(ev.target)) { mapsList.hidden = true; } });
+    renderMapBar();
+
+    var gsel = $('pt-groupby');
+    gsel.value = S.groupBy;
+    gsel.addEventListener('change', function () {
+        S.groupBy = gsel.value; S.sitesOff = {}; S.showAllSites = false; markMapDirty();
+        renderChrome(); render(false);
+    });
 
     // Harita kontrolleri
     document.querySelectorAll('[data-zoom]').forEach(function (b) {

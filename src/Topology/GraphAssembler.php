@@ -18,9 +18,11 @@ final class GraphAssembler
      * @param  list<array<string, mixed>>  $links  local_port_id, local_device_id, remote_port_id, remote_device_id, remote_hostname, remote_port, remote_platform, protocol
      * @param  list<array{0: int, 1: int}>  $stacks  [high_port_id, low_port_id]
      * @param  array<int, array{critical: int, warning: int}>  $alerts
+     * @param  array<int, string>  $groupNames  LibreNMS cihaz grubu id => ad
+     * @param  array<int, list<int>>  $deviceGroups  device_id => grup id'leri
      * @return array<string, mixed>
      */
-    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts): array
+    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts, array $groupNames = [], array $deviceGroups = []): array
     {
         $layerRules = $this->config->layerRules();
         $aliases = $this->config->siteAliases();
@@ -186,6 +188,9 @@ final class GraphAssembler
             $nodes[$b]['degree']++;
         }
 
+        $clusters = $this->clusters($nodes, $edges);
+        $groups = $this->deviceGroups($nodes, $edges, $groupNames, $deviceGroups);
+
         // Sitelerin görünen adı: en sık yazılış
         $sites = [];
         foreach ($nodes as $n) {
@@ -216,6 +221,8 @@ final class GraphAssembler
             'thresholds' => ['warning' => $this->config->utilWarn(), 'critical' => $this->config->utilCrit()],
             'layers' => array_map(fn ($l) => ['id' => $l, 'name' => Config::LAYER_LABELS[$l]], $layersPresent),
             'sites' => array_values($sites),
+            'clusters' => $clusters,
+            'groups' => $groups,
             'nodes' => array_values($nodes),
             'edges' => $edges,
             'summary' => $this->summary($nodes, $edges),
@@ -321,6 +328,181 @@ final class GraphAssembler
     }
 
     /**
+     * LibreNMS cihaz grupları. Bir cihaz birden çok grupta olabilir; haritadaki kutusu en dar (en az üyeli) grubudur.
+     * "Kutu olarak kullanılmayacak gruplar" ayarına uyan işlev grupları (ör. Firewalls) yalnızca başka grubu yoksa kullanılır.
+     * Dış komşular bağlı oldukları cihazın grubuna girer.
+     *
+     * @param  array<string, array<string, mixed>>  $nodes
+     * @param  list<array<string, mixed>>  $edges
+     * @param  array<int, string>  $groupNames
+     * @param  array<int, list<int>>  $deviceGroups
+     * @return list<array<string, mixed>>
+     */
+    private function deviceGroups(array &$nodes, array $edges, array $groupNames, array $deviceGroups): array
+    {
+        $size = [];
+        foreach ($deviceGroups as $did => $gids) {
+            if (isset($nodes['d' . $did])) {
+                foreach ($gids as $gid) {
+                    $size[$gid] = ($size[$gid] ?? 0) + 1;
+                }
+            }
+        }
+        $ignore = $this->config->groupIgnorePattern();
+        $isIgnored = fn (int $gid) => $ignore !== null && preg_match(Config::delimit($ignore), $groupNames[$gid] ?? '');
+        $order = function (array $gids) use ($size, $groupNames, $isIgnored): array {
+            $gids = array_values(array_unique(array_filter($gids, fn ($g) => isset($groupNames[$g]))));
+            usort($gids, fn ($a, $b) => [(int) $isIgnored($a), $size[$a] ?? 0, $groupNames[$a]] <=> [(int) $isIgnored($b), $size[$b] ?? 0, $groupNames[$b]]);
+
+            return array_map(fn ($g) => 'g' . $g, $gids);
+        };
+
+        foreach ($nodes as $id => $n) {
+            if (! $n['external']) {
+                $list = $order($deviceGroups[$n['device_id']] ?? []);
+                $nodes[$id]['groups'] = $list ?: ['g0'];
+                $nodes[$id]['group'] = $nodes[$id]['groups'][0];
+            }
+        }
+        foreach ($nodes as $id => $n) {
+            if ($n['external']) {
+                $nodes[$id]['groups'] = ['g0'];
+                foreach ($edges as $e) {
+                    if ($e['source'] === $id || $e['target'] === $id) {
+                        $other = $e['source'] === $id ? $e['target'] : $e['source'];
+                        $nodes[$id]['groups'] = [$nodes[$other]['group'] ?? 'g0'];
+                        break;
+                    }
+                }
+                $nodes[$id]['group'] = $nodes[$id]['groups'][0];
+            }
+        }
+
+        $out = [];
+        foreach ($nodes as $n) {
+            foreach ($n['groups'] as $g) {
+                if (! isset($out[$g])) {
+                    $gid = (int) substr($g, 1);
+                    $out[$g] = ['id' => $g, 'name' => $gid === 0 ? 'Grupsuz' : $groupNames[$gid], 'devices' => 0, 'problems' => 0, 'ignored' => $gid !== 0 && (bool) $isIgnored($gid)];
+                }
+                if (! $n['external']) {
+                    $out[$g]['devices']++;
+                    if (in_array($n['status'], ['down', 'critical', 'warning'], true)) {
+                        $out[$g]['problems']++;
+                    }
+                }
+            }
+        }
+        foreach ($edges as $e) {
+            if (in_array($e['state'], ['down', 'degraded', 'critical', 'warning'], true)) {
+                $out[$nodes[$e['source']]['group']]['problems']++;
+            }
+        }
+        uasort($out, fn ($x, $y) => [$x['id'] === 'g0', -$x['devices'], $x['name']] <=> [$y['id'] === 'g0', -$y['devices'], $y['name']]);
+
+        return array_values($out);
+    }
+
+    /**
+     * Bağlantı kümeleri: LLDP/CDP (ve açıksa ARP/MAC) ile birbirine bağlı cihazlar tek küme olur.
+     * Lokasyon alanına güvenilmez; kümeye yalnızca ad vermek için en sık geçen lokasyon kullanılır.
+     * Kayıtlı lokasyonu kümesinin çoğunluğuyla uyuşmayan cihazlar işaretlenir.
+     *
+     * @param  array<string, array<string, mixed>>  $nodes  (referansla: cluster ve location_mismatch alanları eklenir)
+     * @param  list<array<string, mixed>>  $edges
+     * @return list<array<string, mixed>>
+     */
+    private function clusters(array &$nodes, array $edges): array
+    {
+        $parent = [];
+        $find = function (string $x) use (&$parent, &$find): string {
+            if ($parent[$x] === $x) {
+                return $x;
+            }
+
+            return $parent[$x] = $find($parent[$x]);
+        };
+        foreach ($nodes as $id => $n) {
+            $parent[$id] = $id;
+        }
+        foreach ($edges as $e) {
+            $a = $find($e['source']);
+            $b = $find($e['target']);
+            if ($a !== $b) {
+                $parent[$a] = $b;
+            }
+        }
+
+        $members = [];
+        foreach ($nodes as $id => $n) {
+            $members[$find($id)][] = $id;
+        }
+        uasort($members, fn ($x, $y) => count($y) <=> count($x));
+
+        $out = [];
+        $i = 0;
+        foreach ($members as $ids) {
+            $cid = 'c' . (++$i);
+            $locCount = [];
+            $locName = [];
+            $hub = null;
+            foreach ($ids as $id) {
+                $n = $nodes[$id];
+                if ($hub === null || $n['degree'] > $nodes[$hub]['degree']) {
+                    $hub = $id;
+                }
+                if ($n['external'] || $n['site'] === '__none') {
+                    continue;
+                }
+                $locCount[$n['site']] = ($locCount[$n['site']] ?? 0) + 1;
+                $locName[$n['site']] ??= $n['location'] !== '' ? $n['location'] : $n['site'];
+            }
+            arsort($locCount);
+            $internal = count(array_filter($ids, fn ($id) => ! $nodes[$id]['external']));
+            $majority = array_key_first($locCount);
+            $majorityCount = $majority !== null ? $locCount[$majority] : 0;
+
+            if ($majority !== null) {
+                $name = $locName[$majority] . (count($locCount) > 1 ? ' +' . (count($locCount) - 1) : '');
+            } else {
+                $name = $internal > 1 ? $nodes[$hub]['name'] . ' kümesi' : ($nodes[$hub]['location'] !== '' ? $nodes[$hub]['location'] : 'Lokasyonsuz');
+            }
+
+            $trusted = $majority !== null && $internal >= 3 && $majorityCount >= 2 && $majorityCount * 2 > $internal;
+            $problems = 0;
+            foreach ($ids as $id) {
+                $nodes[$id]['cluster'] = $cid;
+                $nodes[$id]['location_mismatch'] = null;
+                if ($trusted && ! $nodes[$id]['external'] && $nodes[$id]['site'] !== $majority) {
+                    $nodes[$id]['location_mismatch'] = $locName[$majority];
+                }
+                if (in_array($nodes[$id]['status'], ['down', 'critical', 'warning'], true)) {
+                    $problems++;
+                }
+            }
+
+            $out[] = [
+                'id' => $cid,
+                'name' => $name,
+                'devices' => $internal,
+                'hub' => $nodes[$hub]['name'],
+                'locations' => array_map(fn ($k) => ['name' => $locName[$k], 'devices' => $locCount[$k]], array_keys($locCount)),
+                'problems' => $problems,
+            ];
+        }
+
+        // Kenar sorunlarını kümelere ekle
+        $index = array_flip(array_column($out, 'id'));
+        foreach ($edges as $e) {
+            if (in_array($e['state'], ['down', 'degraded', 'critical', 'warning'], true)) {
+                $out[$index[$nodes[$e['source']]['cluster']]]['problems']++;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * @param  array<string, array<string, mixed>>  $nodes
      * @param  list<array<string, mixed>>  $edges
      * @return array<string, int>
@@ -341,6 +523,7 @@ final class GraphAssembler
             'edges_degraded' => $count($edges, 'state', ['degraded']),
             'edges_high_util' => $count($edges, 'state', ['warning', 'critical']),
             'external' => count($nodes) - count($internal),
+            'location_mismatch' => count(array_filter($internal, fn ($n) => ! empty($n['location_mismatch']))),
         ];
     }
 

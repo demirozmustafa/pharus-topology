@@ -187,6 +187,46 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame(false, $sw['l3']);
     }
 
+    public function testClustersComeFromLinksNotLocations(): void
+    {
+        // Dört bağlı cihaz: üçü "DC", biri yanlışlıkla "Ofis" girilmiş; ayrıca bağlantısız bir cihaz
+        $devices = [
+            $this->device(1, 'core1', 'DC'), $this->device(2, 'core2', 'DC'), $this->device(3, 'fw1', 'DC'),
+            $this->device(4, 'acc1', 'Ofis'), $this->device(5, 'srv-lonely', 'DC'),
+        ];
+        $ports = [];
+        foreach ([1, 2, 3, 4, 5, 6] as $p) {
+            $ports[$p] = $this->port($p, 0, 'e' . $p);
+        }
+        $links = [$this->link(1, 1, 2, 2), $this->link(3, 2, 4, 3), $this->link(5, 3, 6, 4)];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, [], []);
+        $nodes = array_column($g['nodes'], null, 'name');
+        $this->assertSame($nodes['core1']['cluster'], $nodes['acc1']['cluster'], 'bağlı cihazlar lokasyonları farklı olsa da aynı kümede');
+        $this->assertTrue($nodes['srv-lonely']['cluster'] !== $nodes['core1']['cluster'], 'bağlantısız cihaz ayrı kümede');
+        $this->assertSame('DC', $nodes['acc1']['location_mismatch'], 'Ofis yazılmış ama DC kümesine bağlı');
+        $this->assertNull($nodes['core1']['location_mismatch']);
+        $this->assertSame('DC +1', $g['clusters'][0]['name']);
+        $this->assertSame(4, $g['clusters'][0]['devices']);
+        $this->assertSame(1, $g['summary']['location_mismatch']);
+    }
+
+    public function testDeviceGroupsPickNarrowestAndSkipIgnored(): void
+    {
+        $devices = [$this->device(1, 'tursab-fw', 'X', ['type' => 'firewall', 'os' => 'fortigate']), $this->device(2, 'tursab-sw', 'X'), $this->device(3, 'dc-fw', 'X', ['type' => 'firewall', 'os' => 'fortigate']), $this->device(4, 'free', 'X')];
+        $names = [10 => 'Firewalls', 20 => 'TURSAB', 30 => 'ESXi Server'];
+        $member = [1 => [10, 20], 2 => [20], 3 => [10]];
+        $g = (new GraphAssembler(new Config(['group_ignore' => '^firewalls$'])))->assemble($devices, [], [], [], [], $names, $member);
+        $byName = array_column($g['nodes'], null, 'name');
+        $this->assertSame('g20', $byName['tursab-fw']['group'], 'firewall kendi müşteri grubunda');
+        $this->assertSame(['g20', 'g10'], $byName['tursab-fw']['groups']);
+        $this->assertSame('g10', $byName['dc-fw']['group'], 'başka grubu yoksa yok sayılan grup kullanılır');
+        $this->assertSame('g0', $byName['free']['group']);
+        $groups = array_column($g['groups'], null, 'name');
+        $this->assertSame(2, $groups['TURSAB']['devices']);
+        $this->assertTrue($groups['Firewalls']['ignored']);
+        $this->assertSame('Grupsuz', end($g['groups'])['name']);
+    }
+
     public function testInvalidRulesAreIgnoredAndSpeedLabels(): void
     {
         $c = new Config(['layer_rules' => "([ => Core\nfoo => NotALayer\nbar => edge"]);

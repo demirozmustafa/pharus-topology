@@ -57,6 +57,8 @@ final class Config
             'site_aliases' => self::DEFAULT_SITE_ALIASES,
             'show_external' => '1',
             'link_sources' => 'auto',
+            'default_grouping' => 'group',
+            'group_ignore' => '^(firewalls?|esxi servers?)$',
             'external_ignore' => self::DEFAULT_EXTERNAL_IGNORE,
             'util_warn' => '70',
             'util_crit' => '90',
@@ -156,6 +158,20 @@ final class Config
         $p = trim((string) $this->values['external_ignore']);
 
         return $p !== '' && self::validRegex($p) ? $p : null;
+    }
+
+    public function groupIgnorePattern(): ?string
+    {
+        $p = trim((string) $this->values['group_ignore']);
+
+        return $p !== '' && self::validRegex($p) ? $p : null;
+    }
+
+    public function defaultGrouping(): string
+    {
+        $g = (string) $this->values['default_grouping'];
+
+        return in_array($g, ['group', 'cluster', 'location', 'none'], true) ? $g : 'group';
     }
 
     public function nocHidePattern(): ?string
