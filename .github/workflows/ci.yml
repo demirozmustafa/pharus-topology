@@ -1,0 +1,26 @@
+name: CI
+
+# Testler GitHub'ın makinelerinde değil, kendi sunucumuzdaki self-hosted çalıştırıcıda koşar.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PHP sözdizimi
+        run: find src routes tests -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: JavaScript sözdizimi
+        run: |
+          for f in topology.js noc.js neighbors.js; do node --check resources/assets/$f; done
+
+      - name: Bağımlılıklar
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Birim testleri
+        run: vendor/bin/phpunit

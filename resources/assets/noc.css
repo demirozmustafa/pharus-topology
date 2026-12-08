@@ -1,0 +1,64 @@
+/* Pharus NOC – duvar ekranı */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #070C16; }
+.noc {
+    min-height: 100vh; padding: 28px 32px; color: #E6EDF7; display: flex; flex-direction: column; gap: 20px;
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+.noc-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.noc-logo { width: 28px; height: 28px; border-radius: 7px; background: #1787C9; }
+.noc h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
+.noc h1 span { color: #8A97AD; font-weight: 500; }
+.noc h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.noc-live { background: #16301C; color: #A6E3AE; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 600; }
+.noc-live.is-stale { background: #3A1A1E; color: #FFB4B2; }
+.noc-spacer { flex: 1; }
+.noc-link { background: transparent; border: 1px solid #24324A; color: #A7B3C7; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; text-decoration: none; cursor: pointer; }
+.noc-link:hover { color: #fff; border-color: #3A4D6C; }
+.noc-date { color: #8A97AD; font-size: 15px; }
+.noc-clock { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 28px; font-weight: 500; }
+.noc-muted { color: #8A97AD; font-size: 13px; }
+.noc-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.noc-kpi { background: #0E1626; border: 1px solid #1F2A3D; border-radius: 14px; padding: 18px 22px; }
+.noc-kpi.is-crit { background: #2A1215; border-color: #6B2A2F; }
+.noc-kpi.is-warn { background: #2A2112; border-color: #6B5220; }
+.noc-kpi.is-calm { background: #0E1626; border-color: #1F2A3D; }
+.noc-kpi-l { color: #8A97AD; font-size: 14px; }
+.noc-kpi.is-crit .noc-kpi-l { color: #FFB4B2; }
+.noc-kpi.is-warn .noc-kpi-l { color: #FFD49A; }
+.noc-kpi-v { font-size: 44px; font-weight: 700; margin-top: 4px; letter-spacing: -1px; line-height: 1.15; }
+.noc-kpi.is-crit .noc-kpi-v { color: #FF8C88; }
+.noc-kpi.is-warn .noc-kpi-v { color: #FFC266; }
+.noc-kpi-v small { color: #5E6B82; font-size: 24px; font-weight: 500; letter-spacing: 0; }
+.noc-kpi-v small.bad { color: #FF8C88; font-weight: 600; }
+.noc-main { display: flex; gap: 20px; flex: 1; min-height: 0; }
+.noc-card { background: #0E1626; border: 1px solid #1F2A3D; border-radius: 14px; padding: 22px; }
+.noc-sites { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.noc-card-h { display: flex; align-items: center; justify-content: space-between; }
+.noc-site-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-content: start; }
+.noc-site { background: #121C2E; border: 1px solid #24324A; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+.noc-site.is-warn { border-color: #7A5A22; }
+.noc-site.is-crit { border-color: #8A3236; }
+.noc-site-h { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 600; }
+.noc-dot { width: 12px; height: 12px; border-radius: 50%; background: #4FAF5A; flex: none; }
+.is-warn .noc-dot { background: #F2A93B; }
+.is-crit .noc-dot { background: #F0524F; }
+.noc-site-n { display: flex; gap: 24px; color: #A7B3C7; font-size: 15px; }
+.noc-site-n b { color: #E6EDF7; font-size: 22px; }
+.noc-problems { width: 560px; flex: none; display: flex; flex-direction: column; overflow: hidden; }
+.noc-problems h2 { margin-bottom: 10px; }
+#noc-problems { flex: 1; overflow: hidden; }
+.noc-p { display: flex; gap: 14px; padding: 13px 0; border-top: 1px solid #1A2538; text-decoration: none; color: inherit; }
+.noc-p-bar { width: 6px; border-radius: 3px; background: #F2A93B; flex: none; }
+.noc-p.is-crit .noc-p-bar { background: #F0524F; }
+.noc-p-main { flex: 1; min-width: 0; }
+.noc-p-t { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noc-p-d { color: #A7B3C7; font-size: 14px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noc-p-time { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; color: #8A97AD; font-size: 14px; }
+.noc-ok { color: #A6E3AE; font-size: 18px; padding: 30px 0; }
+.noc-foot { color: #8A97AD; font-size: 13px; padding-top: 10px; border-top: 1px solid #1A2538; }
+@media (max-width: 1280px) {
+    .noc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .noc-main { flex-direction: column; }
+    .noc-problems { width: auto; }
+}

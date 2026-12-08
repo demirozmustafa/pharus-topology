@@ -1,0 +1,156 @@
+<?php
+
+namespace Arya\PharusTopology\Tests\Unit;
+
+use Arya\PharusTopology\Topology\Config;
+use Arya\PharusTopology\Topology\GraphAssembler;
+use PHPUnit\Framework\TestCase;
+
+final class GraphAssemblerTest extends TestCase
+{
+    private function device(int $id, string $name, string $location, array $extra = []): array
+    {
+        return array_merge([
+            'id' => $id, 'name' => $name, 'hostname' => $name, 'ip' => '10.0.0.' . $id, 'hardware' => '', 'os' => 'arista_eos',
+            'version' => '', 'type' => 'network', 'up' => true, 'maintenance' => false, 'location' => $location, 'url' => '', 'icon' => '',
+        ], $extra);
+    }
+
+    private function port(int $id, int $device, string $name, int $speed = 100_000_000_000, string $oper = 'up', float $in = 0, float $out = 0, string $type = 'ethernetCsmacd'): array
+    {
+        return ['id' => $id, 'device_id' => $device, 'name' => $name, 'alias' => '', 'speed' => $speed, 'oper' => $oper, 'in_rate' => $in, 'out_rate' => $out, 'type' => $type];
+    }
+
+    private function link(int $lp, int $ld, ?int $rp, int $rd, string $rh = '', string $rport = '', string $platform = ''): array
+    {
+        return ['local_port_id' => $lp, 'local_device_id' => $ld, 'remote_port_id' => $rp, 'remote_device_id' => $rd,
+            'remote_hostname' => $rh, 'remote_port' => $rport, 'remote_platform' => $platform, 'remote_version' => '', 'protocol' => 'lldp'];
+    }
+
+    private function sample(): array
+    {
+        $devices = [
+            $this->device(1, 'arya-bb-sw01', 'ARYA Datacasa'),
+            $this->device(2, 'arya-bb-sw02', 'ARYA Datacasa'),
+            $this->device(3, 'ARYA-CLOUD-FW', 'ARYA Datacasa', ['type' => 'firewall', 'os' => 'fortigate']),
+            $this->device(4, 'arya-ext-sw01', 'Vaul-TR'),
+            $this->device(5, 'arya-drc-oobsw', 'Vault-TR'),
+            $this->device(6, 'cloud-bb-sw01', 'arya datacasa'),
+        ];
+        $ports = [
+            11 => $this->port(11, 1, 'Ethernet49/1'), 12 => $this->port(12, 1, 'Ethernet50/1'),
+            21 => $this->port(21, 2, 'Ethernet49/1'), 22 => $this->port(22, 2, 'Ethernet50/1', oper: 'down'),
+            19 => $this->port(19, 1, 'Port-Channel1', 200_000_000_000, type: 'ieee8023adLag'),
+            29 => $this->port(29, 2, 'Port-Channel1', 200_000_000_000, type: 'ieee8023adLag'),
+            13 => $this->port(13, 1, 'Ethernet3/1', 40_000_000_000, in: 4_100_000_000, out: 1_000_000_000),
+            31 => $this->port(31, 3, 'port10', 40_000_000_000),
+            41 => $this->port(41, 4, 'Ethernet1', 10_000_000_000),
+            14 => $this->port(14, 1, 'Management1', 1_000_000_000),
+            51 => $this->port(51, 5, '1', 1_000_000_000),
+        ];
+        $links = [
+            // bb01 <-> bb02 iki üye, iki taraftan da raporlanmış
+            $this->link(11, 1, 21, 2), $this->link(21, 2, 11, 1),
+            $this->link(12, 1, 22, 2), $this->link(22, 2, null, 1, 'arya-bb-sw01', 'Ethernet50/1'),
+            // bb01 -> fw yüksek doluluk
+            $this->link(13, 1, 31, 3),
+            // ext -> ISP (bilinmeyen komşu) ve bir IP telefon (yok sayılmalı)
+            $this->link(41, 4, null, 0, 'isp-pe-router', 'xe-0/0/1', 'Juniper MX'),
+            $this->link(41, 4, null, 0, 'SEP0011', 'Port 1', 'Cisco IP Phone 7841'),
+            // yönetim
+            $this->link(14, 1, 51, 5),
+            // kendine link: atlanmalı
+            $this->link(11, 1, 12, 1),
+        ];
+        $stacks = [[19, 11], [19, 12], [29, 21], [29, 22]];
+        $alerts = [2 => ['critical' => 0, 'warning' => 1]];
+
+        return (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, $stacks, $alerts);
+    }
+
+    private function edge(array $g, string $a, string $b): ?array
+    {
+        foreach ($g['edges'] as $e) {
+            if (($e['source'] === $a && $e['target'] === $b) || ($e['source'] === $b && $e['target'] === $a)) {
+                return $e;
+            }
+        }
+
+        return null;
+    }
+
+    public function testDeduplicatesAndBundlesPortChannel(): void
+    {
+        $g = $this->sample();
+        $e = $this->edge($g, 'd1', 'd2');
+        $this->assertNotNull($e);
+        $this->assertSame(2, $e['count'], 'iki yönden gelen kayıtlar tek üye sayılmalı');
+        $this->assertSame('Port-Channel1', $e['bundle']);
+        $this->assertSame('degraded', $e['state'], 'bir üye down ise bundle degraded');
+        $this->assertSame('2×100G', $e['speed_label']);
+    }
+
+    public function testUtilisationThresholds(): void
+    {
+        $e = $this->edge($this->sample(), 'd1', 'd3');
+        $this->assertSame(82.0, $e['util']);
+        $this->assertSame('warning', $e['state']);
+    }
+
+    public function testLayersFromRulesAndType(): void
+    {
+        $layers = array_column($this->sample()['nodes'], 'layer', 'name');
+        $this->assertSame('Core', $layers['arya-bb-sw01']);
+        $this->assertSame('Firewall', $layers['ARYA-CLOUD-FW']);
+        $this->assertSame('Edge', $layers['arya-ext-sw01']);
+        $this->assertSame('OOB', $layers['arya-drc-oobsw']);
+        $this->assertSame('Cloud', $layers['cloud-bb-sw01']);
+        $this->assertSame('External', $layers['isp-pe-router']);
+    }
+
+    public function testExternalNeighboursAndIgnoredPhones(): void
+    {
+        $names = array_column($this->sample()['nodes'], 'name');
+        $this->assertContains('isp-pe-router', $names);
+        $this->assertNotContains('SEP0011', $names);
+    }
+
+    public function testSiteAliasesAndCaseMerging(): void
+    {
+        $g = $this->sample();
+        $sites = array_column($g['sites'], 'devices', 'name');
+        $this->assertSame(4, $sites['ARYA Datacasa'], 'büyük/küçük harf farkı aynı site');
+        $this->assertSame(2, $sites['Vault-TR'], 'Vaul-TR takma adı Vault-TR sitesine gitmeli; dış komşu sayılmaz');
+    }
+
+    public function testStatusesAndSummary(): void
+    {
+        $g = $this->sample();
+        $status = array_column($g['nodes'], 'status', 'name');
+        $this->assertSame('warning', $status['arya-bb-sw02']);
+        $this->assertSame('external', $status['isp-pe-router']);
+        $this->assertTrue($this->edge($g, 'd1', 'd5')['oob']);
+        $this->assertSame(6, $g['summary']['devices']);
+        $this->assertSame(1, $g['summary']['edges_degraded']);
+        $this->assertSame(1, $g['summary']['edges_high_util']);
+        $this->assertNull($this->edge($g, 'd1', 'd1'));
+    }
+
+    public function testDownDeviceMakesLinkDown(): void
+    {
+        $devices = [$this->device(1, 'a', 'X'), $this->device(2, 'b', 'X', ['up' => false])];
+        $ports = [1 => $this->port(1, 1, 'e1'), 2 => $this->port(2, 2, 'e1')];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, [$this->link(1, 1, 2, 2)], [], []);
+        $this->assertSame('down', $g['edges'][0]['state']);
+        $this->assertSame('down', $g['nodes'][1]['status']);
+    }
+
+    public function testInvalidRulesAreIgnoredAndSpeedLabels(): void
+    {
+        $c = new Config(['layer_rules' => "([ => Core\nfoo => NotALayer\nbar => edge"]);
+        $this->assertSame([['bar', 'Edge']], $c->layerRules());
+        $this->assertSame('10G', GraphAssembler::speedLabel(10_000_000_000));
+        $this->assertSame('2.5G', GraphAssembler::speedLabel(2_500_000_000));
+        $this->assertSame('100M', GraphAssembler::speedLabel(100_000_000));
+    }
+}

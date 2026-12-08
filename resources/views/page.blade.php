@@ -1,0 +1,92 @@
+@extends('layouts.librenmsv1')
+
+@section('title', 'Topoloji')
+
+@push('styles')
+    <link rel="stylesheet" href="{{ route('pharus-topology.asset', ['file' => 'topology.css']) }}?v={{ $version }}">
+@endpush
+
+@section('content')
+<div class="pt" id="pt-app">
+    <div class="pt-head">
+        <div class="pt-title">
+            <h1>Ağ topolojisi</h1>
+            <div class="pt-sub" id="pt-sub">LLDP / CDP komşulukları yükleniyor…</div>
+        </div>
+        <div class="pt-spacer"></div>
+        <div class="pt-seg" role="group" aria-label="Görünüm">
+            <button type="button" data-view="layered" class="is-on">Katmanlı</button>
+            <button type="button" data-view="location">Lokasyon</button>
+            <button type="button" data-view="free">Serbest</button>
+        </div>
+        @if($canEdit)
+            <button type="button" class="pt-btn" id="pt-save" disabled>Yerleşimi kaydet</button>
+            <button type="button" class="pt-btn pt-btn-ghost" id="pt-reset" title="Kayıtlı yerleşimi sil, otomatik yerleşime dön">Sıfırla</button>
+        @endif
+        <div class="pt-menu">
+            <button type="button" class="pt-btn" id="pt-export" aria-haspopup="true" aria-expanded="false">Dışa aktar</button>
+            <div class="pt-menu-list" id="pt-export-list" hidden>
+                <button type="button" data-export="png">PNG görüntü</button>
+                <button type="button" data-export="svg">SVG çizim</button>
+                <button type="button" data-export="json">JSON veri</button>
+            </div>
+        </div>
+        <a class="pt-btn pt-btn-light" href="{{ route('pharus-topology.noc') }}">NOC modu</a>
+    </div>
+
+    <div class="pt-filters">
+        <span class="pt-flabel">Site</span>
+        <div class="pt-chips" id="pt-sites"></div>
+        <span class="pt-divider"></span>
+        <span class="pt-flabel">Durum</span>
+        <button type="button" class="pt-chip" data-toggle="onlyProblems">Sadece sorunlu yollar</button>
+        <button type="button" class="pt-chip" data-toggle="hideOob">OOB linklerini gizle</button>
+        <button type="button" class="pt-chip" data-toggle="hideExternal">Dış komşuları gizle</button>
+        <button type="button" class="pt-chip" data-toggle="allLabels">Tüm etiketler</button>
+        <div class="pt-spacer"></div>
+        <label class="pt-search">
+            <span class="sr-only">Cihaz ara</span>
+            <input type="search" id="pt-search" placeholder="Cihaz, IP ara…" autocomplete="off">
+        </label>
+        <div class="pt-counters" id="pt-counters"></div>
+    </div>
+
+    <div class="pt-body">
+        <div class="pt-mapwrap">
+            <div id="pt-cy" class="pt-cy" aria-label="Topoloji haritası"></div>
+            <div class="pt-trace" id="pt-trace" hidden></div>
+            <div class="pt-legend">
+                <span><i class="lg lg-up"></i>Up · &lt;%<span class="pt-thr-warn">70</span></span>
+                <span><i class="lg lg-warn"></i>%<span class="pt-thr-warn">70</span>+ doluluk</span>
+                <span><i class="lg lg-crit"></i>%<span class="pt-thr-crit">90</span>+ doluluk</span>
+                <span><i class="lg lg-down"></i>Down</span>
+                <span><i class="lg lg-degr"></i>Bundle'da üye down</span>
+                <span><i class="lg lg-site"></i>Siteler arası</span>
+                <span><i class="lg lg-oob"></i>OOB / yönetim</span>
+                <span><i class="lg lg-ext"></i>Dış komşu</span>
+                <span class="pt-spacer"></span>
+                <span class="pt-hint">Tekerlek: yakınlaştır · Sürükle: taşı · Çift tık: cihaz sayfası</span>
+            </div>
+        </div>
+        <aside class="pt-panel" id="pt-panel" aria-live="polite"></aside>
+    </div>
+</div>
+
+<script type="application/json" id="pt-config">{!! json_encode([
+    'dataUrl' => route('pharus-topology.data'),
+    'saveUrl' => route('pharus-topology.layout.save'),
+    'resetUrl' => route('pharus-topology.layout.reset'),
+    'canEdit' => $canEdit,
+    'refresh' => $refresh,
+    'focus' => $focus,
+], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) !!}</script>
+@endsection
+
+@push('scripts')
+    <script src="{{ route('pharus-topology.asset', ['file' => 'cytoscape.min.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'cytoscape-svg.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'layout-base.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'cose-base.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'cytoscape-fcose.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'topology.js']) }}?v={{ $version }}"></script>
+@endpush

@@ -1,0 +1,46 @@
+{
+    "name": "demirozmustafa/pharus-topology",
+    "description": "PharusNMS (LibreNMS) için LLDP/CDP tabanlı katmanlı ağ topolojisi, cihaz komşuluk kartı ve NOC ekranı",
+    "keywords": ["librenms", "plugin", "topology", "lldp", "cdp", "noc"],
+    "type": "library",
+    "license": "GPL-3.0-or-later",
+    "authors": [
+        {
+            "name": "ARYA IT Bilişim A.Ş.",
+            "email": "info@arya-it.com"
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "Arya\\PharusTopology\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Arya\\PharusTopology\\Tests\\": "tests/"
+        }
+    },
+    "require": {
+        "php": "^8.2",
+        "librenms/plugin-interfaces": "^1.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Arya\\PharusTopology\\TopologyServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit --colors=always",
+        "lint": "find src routes tests -name '*.php' -print0 | xargs -0 -n1 php -l"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

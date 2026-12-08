@@ -1,0 +1,426 @@
+<?php
+
+namespace Arya\PharusTopology\Topology;
+
+/**
+ * Ham LibreNMS verisinden (cihaz, port, LLDP/CDP link, port-stack, alarm) topoloji grafiği üretir.
+ * Veritabanına dokunmaz; bu yüzden birim testiyle doğrudan sınanabilir.
+ */
+final class GraphAssembler
+{
+    public function __construct(private readonly Config $config)
+    {
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $devices  id, name, hostname, ip, hardware, os, version, type, up, maintenance, location, url, icon
+     * @param  array<int, array<string, mixed>>  $ports  port_id => id, device_id, name, alias, speed, oper, in_rate, out_rate, type
+     * @param  list<array<string, mixed>>  $links  local_port_id, local_device_id, remote_port_id, remote_device_id, remote_hostname, remote_port, remote_platform, protocol
+     * @param  list<array{0: int, 1: int}>  $stacks  [high_port_id, low_port_id]
+     * @param  array<int, array{critical: int, warning: int}>  $alerts
+     * @return array<string, mixed>
+     */
+    public function assemble(array $devices, array $ports, array $links, array $stacks, array $alerts): array
+    {
+        $layerRules = $this->config->layerRules();
+        $aliases = $this->config->siteAliases();
+        $siteNames = [];
+
+        $nodes = [];
+        foreach ($devices as $d) {
+            $id = (int) $d['id'];
+            [$siteKey, $siteName] = self::siteFor((string) ($d['location'] ?? ''), $aliases);
+            $siteNames[$siteKey][$siteName] = ($siteNames[$siteKey][$siteName] ?? 0) + 1;
+            $a = $alerts[$id] ?? ['critical' => 0, 'warning' => 0];
+
+            $nodes['d' . $id] = [
+                'id' => 'd' . $id,
+                'device_id' => $id,
+                'name' => (string) $d['name'],
+                'hostname' => (string) ($d['hostname'] ?? ''),
+                'ip' => (string) ($d['ip'] ?? ''),
+                'hardware' => (string) ($d['hardware'] ?? ''),
+                'os' => (string) ($d['os'] ?? ''),
+                'version' => (string) ($d['version'] ?? ''),
+                'site' => $siteKey,
+                'location' => (string) ($d['location'] ?? ''),
+                'layer' => $this->layer($d, $layerRules),
+                'status' => $this->deviceStatus($d, $a),
+                'alerts' => $a,
+                'url' => (string) ($d['url'] ?? ''),
+                'icon' => (string) ($d['icon'] ?? ''),
+                'external' => false,
+                'degree' => 0,
+            ];
+        }
+
+        // Port -> bağlı olduğu port-channel (üst port)
+        $parentOf = [];
+        foreach ($stacks as [$high, $low]) {
+            $high = (int) $high;
+            $low = (int) $low;
+            if ($high > 0 && $low > 0 && isset($ports[$high]) && $this->isAggregate($ports[$high])) {
+                $parentOf[$low] = $high;
+            }
+        }
+
+        $ignoreExternal = $this->config->externalIgnorePattern();
+        $members = [];   // pairKey => list of member
+        $seenPortPairs = [];
+        $seenLocalPorts = [];
+
+        // Önce iki ucu da bilinen linkler, sonra eksik olanlar (tekrarları elemek için)
+        usort($links, fn ($a, $b) => (int) empty($a['remote_port_id']) <=> (int) empty($b['remote_port_id']));
+
+        foreach ($links as $l) {
+            $lp = (int) $l['local_port_id'];
+            $ld = (int) $l['local_device_id'];
+            $rp = (int) ($l['remote_port_id'] ?? 0);
+            $rd = (int) ($l['remote_device_id'] ?? 0);
+
+            if (! isset($nodes['d' . $ld])) {
+                continue;
+            }
+
+            if ($rd > 0) {
+                if ($rd === $ld || ! isset($nodes['d' . $rd])) {
+                    continue;
+                }
+                if ($rp > 0) {
+                    $pp = min($lp, $rp) . '-' . max($lp, $rp);
+                    if (isset($seenPortPairs[$pp])) {
+                        continue;
+                    }
+                    $seenPortPairs[$pp] = true;
+                } elseif (isset($seenLocalPorts[$lp])) {
+                    continue;
+                }
+                $seenLocalPorts[$lp] = true;
+                if ($rp > 0) {
+                    $seenLocalPorts[$rp] = true;
+                }
+                $target = 'd' . $rd;
+            } else {
+                if (! $this->config->showExternal()) {
+                    continue;
+                }
+                $rh = trim((string) ($l['remote_hostname'] ?? ''));
+                $platform = (string) ($l['remote_platform'] ?? '');
+                if ($rh === '' || ($ignoreExternal && preg_match(Config::delimit($ignoreExternal), $rh . ' ' . $platform))) {
+                    continue;
+                }
+                if (isset($seenLocalPorts[$lp])) {
+                    continue;
+                }
+                $seenLocalPorts[$lp] = true;
+                $target = 'x:' . mb_strtolower($rh);
+                if (! isset($nodes[$target])) {
+                    $nodes[$target] = [
+                        'id' => $target,
+                        'device_id' => null,
+                        'name' => $rh,
+                        'hostname' => $rh,
+                        'ip' => '',
+                        'hardware' => $platform,
+                        'os' => '',
+                        'version' => (string) ($l['remote_version'] ?? ''),
+                        'site' => $nodes['d' . $ld]['site'],
+                        'location' => $nodes['d' . $ld]['location'],
+                        'layer' => 'External',
+                        'status' => 'external',
+                        'alerts' => ['critical' => 0, 'warning' => 0],
+                        'url' => '',
+                        'icon' => '',
+                        'external' => true,
+                        'degree' => 0,
+                    ];
+                }
+            }
+
+            $source = 'd' . $ld;
+            $localPort = $ports[$lp] ?? null;
+            $remotePort = $rp > 0 ? ($ports[$rp] ?? null) : null;
+
+            $member = [
+                'local_port_id' => $lp ?: null,
+                'remote_port_id' => $rp ?: null,
+                'local_port' => $localPort['name'] ?? '?',
+                'remote_port' => $remotePort['name'] ?? (string) ($l['remote_port'] ?? '?'),
+                'speed' => (int) ($localPort['speed'] ?? $remotePort['speed'] ?? 0),
+                'in_rate' => (float) ($localPort['in_rate'] ?? 0),
+                'out_rate' => (float) ($localPort['out_rate'] ?? 0),
+                'up' => $this->portUp($localPort) && ($remotePort === null || $this->portUp($remotePort)),
+                'protocol' => strtoupper((string) ($l['protocol'] ?? '')),
+                'local_parent' => isset($parentOf[$lp]) ? ($ports[$parentOf[$lp]]['name'] ?? null) : null,
+                'remote_parent' => ($rp > 0 && isset($parentOf[$rp])) ? ($ports[$parentOf[$rp]]['name'] ?? null) : null,
+                'local_alias' => (string) ($localPort['alias'] ?? ''),
+                'from' => $source,
+            ];
+
+            // Kenar yönünü sabitle (A-B ve B-A aynı kenar)
+            [$a, $b] = strcmp($source, $target) <= 0 ? [$source, $target] : [$target, $source];
+            if ($a !== $source) {
+                $member = $this->flip($member);
+            }
+            $members[$a . '|' . $b][] = $member;
+        }
+
+        $edges = [];
+        foreach ($members as $key => $list) {
+            [$a, $b] = explode('|', $key, 2);
+            $edges[] = $this->edge($a, $b, $list, $nodes);
+            $nodes[$a]['degree']++;
+            $nodes[$b]['degree']++;
+        }
+
+        // Sitelerin görünen adı: en sık yazılış
+        $sites = [];
+        foreach ($nodes as $n) {
+            $k = $n['site'];
+            if (! isset($sites[$k])) {
+                $names = $siteNames[$k] ?? [$k => 1];
+                arsort($names);
+                $sites[$k] = ['id' => $k, 'name' => (string) array_key_first($names), 'devices' => 0, 'problems' => 0];
+            }
+            if (! $n['external']) {
+                $sites[$k]['devices']++;
+                if (in_array($n['status'], ['down', 'critical', 'warning'], true)) {
+                    $sites[$k]['problems']++;
+                }
+            }
+        }
+        foreach ($edges as $e) {
+            if (in_array($e['state'], ['down', 'degraded', 'critical', 'warning'], true)) {
+                $sites[$nodes[$e['source']]['site']]['problems']++;
+            }
+        }
+        uasort($sites, fn ($x, $y) => [$y['devices'], $x['name']] <=> [$x['devices'], $y['name']]);
+
+        $layersPresent = array_values(array_intersect(Config::LAYERS, array_unique(array_column($nodes, 'layer'))));
+
+        return [
+            'generated_at' => gmdate('c'),
+            'thresholds' => ['warning' => $this->config->utilWarn(), 'critical' => $this->config->utilCrit()],
+            'layers' => array_map(fn ($l) => ['id' => $l, 'name' => Config::LAYER_LABELS[$l]], $layersPresent),
+            'sites' => array_values($sites),
+            'nodes' => array_values($nodes),
+            'edges' => $edges,
+            'summary' => $this->summary($nodes, $edges),
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $list
+     * @param  array<string, array<string, mixed>>  $nodes
+     * @return array<string, mixed>
+     */
+    private function edge(string $a, string $b, array $list, array $nodes): array
+    {
+        $count = count($list);
+        $upCount = count(array_filter($list, fn ($m) => $m['up']));
+        $speed = array_sum(array_column($list, 'speed'));
+        $upList = array_filter($list, fn ($m) => $m['up']);
+        $upSpeed = array_sum(array_column($upList, 'speed'));
+        $in = array_sum(array_column($upList, 'in_rate'));
+        $out = array_sum(array_column($upList, 'out_rate'));
+        $util = $upSpeed > 0 ? round(max($in, $out) * 8 / $upSpeed * 100, 1) : null;
+
+        $sourceDown = $nodes[$a]['status'] === 'down';
+        $targetDown = $nodes[$b]['status'] === 'down';
+
+        if ($upCount === 0 || $sourceDown || $targetDown) {
+            $state = 'down';
+        } elseif ($upCount < $count) {
+            $state = 'degraded';
+        } elseif ($util !== null && $util >= $this->config->utilCrit()) {
+            $state = 'critical';
+        } elseif ($util !== null && $util >= $this->config->utilWarn()) {
+            $state = 'warning';
+        } else {
+            $state = 'up';
+        }
+
+        $bundle = null;
+        $parents = array_values(array_unique(array_filter(array_column($list, 'local_parent'))));
+        if (count($parents) === 1) {
+            $bundle = $parents[0];
+        } elseif ($count > 1) {
+            $bundle = $count . ' link';
+        }
+
+        $isOob = $nodes[$a]['layer'] === 'OOB' || $nodes[$b]['layer'] === 'OOB'
+            || count(array_filter($list, fn ($m) => (bool) preg_match('~^(ma|mgmt|management|me0|fxp0)~i', $m['local_port'] . '|' . $m['remote_port']))) === $count;
+
+        return [
+            'id' => 'e:' . $a . '|' . $b,
+            'source' => $a,
+            'target' => $b,
+            'count' => $count,
+            'up_count' => $upCount,
+            'speed' => $speed,
+            'speed_label' => ($count > 1 ? $count . '×' : '') . self::speedLabel($count > 0 ? (int) ($speed / $count) : 0),
+            'util' => $util,
+            'state' => $state,
+            'bundle' => $bundle,
+            'oob' => $isOob,
+            'external' => $nodes[$a]['external'] || $nodes[$b]['external'],
+            'inter_site' => $nodes[$a]['site'] !== $nodes[$b]['site'],
+            'members' => array_map(fn ($m) => [
+                'local_port' => $m['local_port'],
+                'remote_port' => $m['remote_port'],
+                'local_port_id' => $m['local_port_id'],
+                'remote_port_id' => $m['remote_port_id'],
+                'speed' => $m['speed'],
+                'speed_label' => self::speedLabel($m['speed']),
+                'util' => $m['speed'] > 0 && $m['up'] ? round(max($m['in_rate'], $m['out_rate']) * 8 / $m['speed'] * 100, 1) : null,
+                'up' => $m['up'],
+                'protocol' => $m['protocol'],
+            ], $list),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $m
+     * @return array<string, mixed>
+     */
+    private function flip(array $m): array
+    {
+        return array_merge($m, [
+            'local_port_id' => $m['remote_port_id'],
+            'remote_port_id' => $m['local_port_id'],
+            'local_port' => $m['remote_port'],
+            'remote_port' => $m['local_port'],
+            'local_parent' => $m['remote_parent'],
+            'remote_parent' => $m['local_parent'],
+            // Doluluk her iki yönde aynı hattı ölçer; giriş/çıkış yer değiştirir
+            'in_rate' => $m['out_rate'],
+            'out_rate' => $m['in_rate'],
+        ]);
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $nodes
+     * @param  list<array<string, mixed>>  $edges
+     * @return array<string, int>
+     */
+    private function summary(array $nodes, array $edges): array
+    {
+        $internal = array_filter($nodes, fn ($n) => ! $n['external']);
+        $count = fn (array $items, string $field, array $values) => count(array_filter($items, fn ($i) => in_array($i[$field], $values, true)));
+
+        return [
+            'devices' => count($internal),
+            'devices_down' => $count($internal, 'status', ['down']),
+            'devices_critical' => $count($internal, 'status', ['critical']),
+            'devices_warning' => $count($internal, 'status', ['warning']),
+            'links' => array_sum(array_column($edges, 'count')),
+            'edges' => count($edges),
+            'edges_down' => $count($edges, 'state', ['down']),
+            'edges_degraded' => $count($edges, 'state', ['degraded']),
+            'edges_high_util' => $count($edges, 'state', ['warning', 'critical']),
+            'external' => count($nodes) - count($internal),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $d
+     * @param  list<array{0: string, 1: string}>  $rules
+     */
+    private function layer(array $d, array $rules): string
+    {
+        $type = strtolower((string) ($d['type'] ?? ''));
+        $os = strtolower((string) ($d['os'] ?? ''));
+        if ($type === 'firewall' || preg_match('~^(fortigate|fortios|pfsense|opnsense|panos|asa|checkpoint|sonicwall|junos-srx|sophos)~', $os)) {
+            return 'Firewall';
+        }
+
+        $subject = trim(($d['name'] ?? '') . ' ' . ($d['hostname'] ?? ''));
+        foreach ($rules as [$pattern, $layer]) {
+            if (preg_match(Config::delimit($pattern), $subject)) {
+                return $layer;
+            }
+        }
+
+        return match ($type) {
+            'server', 'storage' => 'Server',
+            'wireless', 'network', 'appliance' => 'Access',
+            default => in_array($os, ['linux', 'windows', 'vmware', 'esxi', 'proxmox'], true) ? 'Server' : 'Access',
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $d
+     * @param  array{critical: int, warning: int}  $a
+     */
+    private function deviceStatus(array $d, array $a): string
+    {
+        if (empty($d['up'])) {
+            return 'down';
+        }
+        if (! empty($d['maintenance'])) {
+            return 'maintenance';
+        }
+        if ($a['critical'] > 0) {
+            return 'critical';
+        }
+        if ($a['warning'] > 0) {
+            return 'warning';
+        }
+
+        return 'up';
+    }
+
+    /**
+     * @param  array<string, string>  $aliases
+     * @return array{0: string, 1: string}
+     */
+    public static function siteFor(string $location, array $aliases): array
+    {
+        $loc = trim(preg_replace('/\s+/u', ' ', $location) ?? '');
+        if ($loc === '') {
+            return ['__none', 'Lokasyonsuz'];
+        }
+        $loc = $aliases[mb_strtolower($loc)] ?? $loc;
+        // Aynı yerin farklı yazılışlarını (büyük/küçük harf, tire/boşluk) tek sitede topla
+        $key = preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower($loc)) ?: '__none';
+
+        return [$key, $loc];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $port
+     */
+    private function portUp(?array $port): bool
+    {
+        if ($port === null) {
+            return true; // bilinmiyorsa (dış komşu) yerel tarafa güven
+        }
+
+        return strtolower((string) ($port['oper'] ?? 'up')) === 'up';
+    }
+
+    /**
+     * @param  array<string, mixed>  $port
+     */
+    private function isAggregate(array $port): bool
+    {
+        return (string) ($port['type'] ?? '') === 'ieee8023adLag'
+            || (bool) preg_match('~^(po|port-channel|bond|ae|lag|trk|bridge-aggregation|eth-trunk)~i', (string) ($port['name'] ?? ''));
+    }
+
+    public static function speedLabel(int $bps): string
+    {
+        if ($bps <= 0) {
+            return '?';
+        }
+        foreach ([[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'K']] as [$div, $unit]) {
+            if ($bps >= $div) {
+                $v = $bps / $div;
+
+                return (fmod($v, 1.0) === 0.0 ? (string) (int) $v : (string) round($v, 1)) . $unit;
+            }
+        }
+
+        return $bps . 'b';
+    }
+}

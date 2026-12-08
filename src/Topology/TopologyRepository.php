@@ -1,0 +1,171 @@
+<?php
+
+namespace Arya\PharusTopology\Topology;
+
+use App\Models\Device;
+use App\Models\Link;
+use App\Models\Port;
+use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * LibreNMS veritabanından topoloji için gereken veriyi, kullanıcının yetkisine göre okur.
+ * Yalnızca okuma yapar; LibreNMS tablolarına yazmaz.
+ */
+final class TopologyRepository
+{
+    /** Aktif sayılan alarm durumları: ACTIVE, WORSE, BETTER, CHANGED (ACK hariç) */
+    private const ACTIVE_ALERT_STATES = [1, 3, 4, 5];
+
+    public function __construct(private readonly Config $config)
+    {
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function graph(User $user): array
+    {
+        $key = 'pharus-topology:graph:' . $user->getAuthIdentifier() . ':' . md5(serialize($this->config->all()));
+
+        return Cache::remember($key, 20, fn () => $this->build($user));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function build(User $user): array
+    {
+        $devices = Device::hasAccess($user)
+            ->where('disabled', 0)
+            ->with('location:id,location')
+            ->get(['device_id', 'hostname', 'sysName', 'display', 'ip', 'hardware', 'os', 'version', 'type', 'status', 'location_id', 'icon', 'features']);
+
+        $deviceIds = $devices->pluck('device_id')->all();
+
+        $links = Link::hasAccess($user)
+            ->whereIn('local_device_id', $deviceIds)
+            ->where('active', 1)
+            ->toBase()
+            ->get(['local_port_id', 'local_device_id', 'remote_port_id', 'remote_device_id', 'remote_hostname', 'remote_port', 'remote_platform', 'remote_version', 'protocol'])
+            ->map(fn ($l) => (array) $l)
+            ->all();
+
+        $portIds = [];
+        foreach ($links as $l) {
+            $portIds[(int) $l['local_port_id']] = true;
+            if (! empty($l['remote_port_id'])) {
+                $portIds[(int) $l['remote_port_id']] = true;
+            }
+        }
+
+        $stacks = [];
+        if ($portIds) {
+            $stacks = DB::table('ports_stack')
+                ->whereIn('low_port_id', array_keys($portIds))
+                ->get(['high_port_id', 'low_port_id'])
+                ->map(fn ($s) => [(int) $s->high_port_id, (int) $s->low_port_id])
+                ->all();
+            foreach ($stacks as [$high]) {
+                $portIds[$high] = true;
+            }
+        }
+
+        $ports = [];
+        foreach (array_chunk(array_keys($portIds), 1000) as $chunk) {
+            Port::whereIn('port_id', $chunk)
+                ->toBase()
+                ->get(['port_id', 'device_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifOperStatus', 'ifInOctets_rate', 'ifOutOctets_rate', 'ifType'])
+                ->each(function ($p) use (&$ports): void {
+                    $speed = (int) $p->ifSpeed; // LibreNMS ifHighSpeed'i zaten ifSpeed'e (bps) yazar
+                    $ports[(int) $p->port_id] = [
+                        'id' => (int) $p->port_id,
+                        'device_id' => (int) $p->device_id,
+                        'name' => (string) ($p->ifName ?: $p->ifDescr),
+                        'alias' => (string) $p->ifAlias,
+                        'speed' => $speed,
+                        'oper' => (string) $p->ifOperStatus,
+                        'in_rate' => (float) $p->ifInOctets_rate,
+                        'out_rate' => (float) $p->ifOutOctets_rate,
+                        'type' => (string) $p->ifType,
+                    ];
+                });
+        }
+
+        $alerts = [];
+        if ($deviceIds) {
+            DB::table('alerts')
+                ->join('alert_rules', 'alerts.rule_id', '=', 'alert_rules.id')
+                ->whereIn('alerts.device_id', $deviceIds)
+                ->whereIn('alerts.state', self::ACTIVE_ALERT_STATES)
+                ->groupBy('alerts.device_id', 'alert_rules.severity')
+                ->selectRaw('alerts.device_id, alert_rules.severity, count(*) as c')
+                ->get()
+                ->each(function ($row) use (&$alerts): void {
+                    $id = (int) $row->device_id;
+                    $alerts[$id] ??= ['critical' => 0, 'warning' => 0];
+                    if ($row->severity === 'critical') {
+                        $alerts[$id]['critical'] += (int) $row->c;
+                    } elseif ($row->severity === 'warning') {
+                        $alerts[$id]['warning'] += (int) $row->c;
+                    }
+                });
+        }
+
+        $deviceRows = $devices->map(fn (Device $d) => [
+            'id' => $d->device_id,
+            'name' => $d->displayName(),
+            'hostname' => $d->hostname,
+            'ip' => (string) ($d->ip ?? $d->hostname),
+            'hardware' => (string) $d->hardware,
+            'os' => (string) $d->os,
+            'version' => (string) $d->version,
+            'type' => (string) $d->type,
+            'up' => (bool) $d->status,
+            'maintenance' => false,
+            'location' => $d->location?->location,
+            'url' => url('device/device=' . $d->device_id . '/'),
+            'icon' => asset($d->icon),
+        ])->all();
+
+        return (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts);
+    }
+
+    /**
+     * NOC ekranı için aktif alarm listesi (en yeni ve en ağır önce).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function activeAlerts(User $user): array
+    {
+        $deviceIds = Device::hasAccess($user)->where('disabled', 0)->pluck('device_id')->all();
+        if (! $deviceIds) {
+            return [];
+        }
+        $hide = $this->config->nocHidePattern();
+
+        return DB::table('alerts')
+            ->join('alert_rules', 'alerts.rule_id', '=', 'alert_rules.id')
+            ->join('devices', 'alerts.device_id', '=', 'devices.device_id')
+            ->leftJoin('locations', 'devices.location_id', '=', 'locations.id')
+            ->whereIn('alerts.device_id', $deviceIds)
+            ->whereIn('alerts.state', self::ACTIVE_ALERT_STATES)
+            ->orderByRaw("FIELD(alert_rules.severity, 'critical', 'warning', 'ok')")
+            ->orderByDesc('alerts.timestamp')
+            ->limit(500)
+            ->get(['alerts.id', 'alerts.device_id', 'alerts.timestamp', 'alert_rules.name as rule', 'alert_rules.severity', 'devices.hostname', 'devices.sysName', 'devices.display', 'locations.location'])
+            ->map(fn ($a) => [
+                'id' => (int) $a->id,
+                'device_id' => (int) $a->device_id,
+                'device' => (string) ($a->display ?: ($a->sysName ?: $a->hostname)),
+                'rule' => (string) $a->rule,
+                'severity' => (string) $a->severity,
+                'location' => (string) $a->location,
+                'timestamp' => (string) $a->timestamp,
+                'hidden' => $hide !== null && (bool) preg_match(Config::delimit($hide), (string) $a->rule),
+                'url' => url('device/device=' . $a->device_id . '/tab=alerts/'),
+            ])
+            ->all();
+    }
+}
