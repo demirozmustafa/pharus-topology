@@ -1,7 +1,14 @@
 {
     "name": "demirozmustafa/pharus-topology",
     "description": "PharusNMS (LibreNMS) için LLDP/CDP tabanlı katmanlı ağ topolojisi, cihaz komşuluk kartı ve NOC ekranı",
-    "keywords": ["librenms", "plugin", "topology", "lldp", "cdp", "noc"],
+    "keywords": [
+        "librenms",
+        "plugin",
+        "topology",
+        "lldp",
+        "cdp",
+        "noc"
+    ],
     "type": "library",
     "license": "GPL-3.0-or-later",
     "authors": [
@@ -41,6 +48,9 @@
     "config": {
         "sort-packages": true
     },
-    "minimum-stability": "dev",
-    "prefer-stable": true
+    "homepage": "https://github.com/demirozmustafa/pharus-topology",
+    "support": {
+        "issues": "https://github.com/demirozmustafa/pharus-topology/issues",
+        "source": "https://github.com/demirozmustafa/pharus-topology"
+    }
 }

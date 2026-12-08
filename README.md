@@ -45,50 +45,59 @@ Eklenti LibreNMS tablolarına yazmaz, yalnızca okur. Kullandığı tablolar: `l
 
 ## Gereksinimler
 
-- LibreNMS 24.x ve üzeri, plugin sistemi v2. 26.10.2 üzerinde test edildi; 26.11 ile uyumlu olacak şekilde yazıldı.
+- LibreNMS 24.x ve üzeri, plugin sistemi v2 (`lnms plugin:add` komutu). 26.10.2 üzerinde test edildi; 26.11 ile uyumlu olacak şekilde yazıldı.
 - PHP 8.2 ve üzeri.
 - Cihazlarda LLDP veya CDP keşfi açık olmalı. Bunun için LibreNMS'te `discovery_modules.discovery-protocols` açık olmalı.
 
-## Kurulum (Pharus sunucusunda)
+## Kurulum
 
-Önerilen yol, repoyu sunucuya klonlayıp Composer'a "path" deposu olarak tanıtmaktır. Bu yöntem özel (private) repoda da çalışır. Ayrıca `git pull` sonrası değişiklikler hemen geçerli olur.
+Eklenti Packagist'te `demirozmustafa/pharus-topology` paketi olarak yayınlanır ve LibreNMS'in kendi eklenti komutuyla kurulur. LibreNMS eklentiyi `composer.plugins.json` dosyasına yazar; gece güncellemesi (`daily.sh`) `composer.json`'ı sıfırlasa da bu listeyi geri yükler. Böylece eklenti güncellemelerden sonra yerinde kalır ve yeni sürümleri gece güncellemesinde kendisi alır.
 
-```bash
-# 1) Repoyu LibreNMS dizininin dışına klonla
-sudo git clone https://github.com/demirozmustafa/pharus-topology.git /opt/pharus-topology
-sudo chown -R librenms:librenms /opt/pharus-topology
+### MasterPharus'a bağlı kurulumlar
 
-# 2) librenms kullanıcısının Composer ayarına path deposu olarak ekle
-#    (LibreNMS'in git'le güncellenen composer.json dosyasına dokunulmaz)
-sudo -u librenms composer config --global repositories.pharus-topology \
-  '{"type": "path", "url": "/opt/pharus-topology", "options": {"symlink": true}}'
+MasterPharus › Filo İşlemleri › Toplu Yayın ekranında **Topoloji eklentisi**ni seçip müşterileri işaretleyin. Ajan (2.103.0+) bir sonraki yoklamada eklentiyi kurar, etkinleştirir ve üç kanıtla doğrular: paket dosyaları, `composer.plugins.json` kaydı ve `/plugin/topology` rotası. Aynı işlem kurulu olanları günceller. Tablodaki "Topoloji eklentisi" sütunu her müşteride kaç kurulumda eklentinin olduğunu, sürümünü ve gece güncellemesine karşı korunmayan eski elle kurulumları gösterir.
 
-# 3) Eklentiyi kur (LibreNMS bunu composer.plugins.json'a yazar, güncellemelerde korunur)
-cd /opt/librenms
-sudo -u librenms ./lnms plugin:add demirozmustafa/pharus-topology @dev
-
-# 4) Önbellekleri temizle
-sudo -u librenms php artisan optimize:clear
-```
-
-Kurulumdan sonra eklenti **Plugins › Topoloji** menüsünde görünür. Plugin Admin ekranında `pharus-topology` açık durumda olmalıdır. Kapalıysa:
+### Elle kurulum
 
 ```bash
-sudo -u librenms ./lnms plugin:enable pharus-topology
+cd /opt/pharus
+sudo -u pharus ./lnms plugin:add demirozmustafa/pharus-topology '^1.0'
+sudo -u pharus ./lnms plugin:enable pharus-topology
+sudo -u pharus php artisan optimize:clear
+sudo systemctl reload php8.4-fpm   # kurulumdaki PHP sürümü
 ```
+
+Eklenti **Plugins › Topoloji** menüsünde görünür.
+
+### Eski "path deposu" kurulumundan geçiş
+
+İlk kurulumlar eklentiyi `/opt/pharus-topology` klasöründen, `pharus` kullanıcısının global Composer ayarındaki bir path deposuyla (`@dev`) aldı. MasterPharus'un kurulum işi bu tanımı kendisi kaldırır. Elle geçiş için:
+
+```bash
+cd /opt/pharus
+sudo -u pharus php scripts/composer_wrapper.php config --global --unset repositories.pharus-topology
+sudo -u pharus ./lnms plugin:add demirozmustafa/pharus-topology '^1.0'
+sudo -u pharus php artisan optimize:clear
+```
+
+`/opt/pharus-topology` klasörü artık kullanılmaz; silinebilir.
 
 ### Güncelleme
 
-```bash
-cd /opt/pharus-topology && sudo -u librenms git pull
-cd /opt/librenms && sudo -u librenms php artisan optimize:clear
-```
+Gece güncellemesi yeni sürümü kendisi alır. Beklemeden almak için kurulum komutunu (`plugin:add`) yeniden çalıştırın ya da MasterPharus'tan işi tekrar gönderin.
 
 ### Kaldırma
 
 ```bash
-cd /opt/librenms && sudo -u librenms ./lnms plugin:remove demirozmustafa/pharus-topology
+cd /opt/pharus
+sudo -u pharus ./lnms plugin:disable pharus-topology
+sudo -u pharus ./lnms plugin:remove demirozmustafa/pharus-topology
 ```
+
+### Sürüm yayınlama
+
+1. `VERSION` dosyasını güncelleyin (ör. `1.1.0`); MasterPharus kurulu sürümü buradan okur.
+2. `git tag v1.1.0 && git push --tags`. Packagist GitHub bağlantısıyla yeni etiketi kendisi alır.
 
 ## Üst menüye "Topoloji" ve "NOC" eklemek (isteğe bağlı)
 
