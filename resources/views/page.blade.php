@@ -62,6 +62,7 @@
                 <button type="button" data-zoom="out" aria-label="Uzaklaştır">−</button>
                 <button type="button" data-zoom="fit" title="Tümünü sığdır">Tümü</button>
             </div>
+            <div class="pt-legend pt-legend-icons" id="pt-icons" aria-label="Simgeler"></div>
             <div class="pt-legend">
                 <span><i class="lg lg-up"></i>Up · &lt;%<span class="pt-thr-warn">70</span></span>
                 <span><i class="lg lg-warn"></i>%<span class="pt-thr-warn">70</span>+ doluluk</span>
@@ -96,5 +97,6 @@
     <script src="{{ route('pharus-topology.asset', ['file' => 'layout-base.js']) }}?v={{ $version }}"></script>
     <script src="{{ route('pharus-topology.asset', ['file' => 'cose-base.js']) }}?v={{ $version }}"></script>
     <script src="{{ route('pharus-topology.asset', ['file' => 'cytoscape-fcose.js']) }}?v={{ $version }}"></script>
+    <script src="{{ route('pharus-topology.asset', ['file' => 'icons.js']) }}?v={{ $version }}"></script>
     <script src="{{ route('pharus-topology.asset', ['file' => 'topology.js']) }}?v={{ $version }}"></script>
 @endpush

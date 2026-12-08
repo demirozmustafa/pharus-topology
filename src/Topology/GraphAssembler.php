@@ -44,7 +44,8 @@ final class GraphAssembler
                 'version' => (string) ($d['version'] ?? ''),
                 'site' => $siteKey,
                 'location' => (string) ($d['location'] ?? ''),
-                'layer' => $this->layer($d, $layerRules),
+                'layer' => $layer = $this->layer($d, $layerRules),
+                'kind' => $this->kind($d, $layer),
                 'status' => $this->deviceStatus($d, $a),
                 'alerts' => $a,
                 'url' => (string) ($d['url'] ?? ''),
@@ -137,6 +138,7 @@ final class GraphAssembler
                         'site' => $nodes['d' . $ld]['site'],
                         'location' => $nodes['d' . $ld]['location'],
                         'layer' => 'External',
+                        'kind' => $this->externalKind($platform),
                         'status' => 'external',
                         'alerts' => ['critical' => 0, 'warning' => 0],
                         'url' => '',
@@ -366,6 +368,64 @@ final class GraphAssembler
             'wireless', 'network', 'appliance' => 'Access',
             default => in_array($os, ['linux', 'windows', 'vmware', 'esxi', 'proxmox'], true) ? 'Server' : 'Access',
         };
+    }
+
+    /**
+     * Haritadaki simge: switch, l3switch, router, firewall, lb, server, hypervisor, storage, ap, cloud, generic
+     *
+     * @param  array<string, mixed>  $d
+     */
+    private function kind(array $d, string $layer): string
+    {
+        $type = strtolower((string) ($d['type'] ?? ''));
+        $os = strtolower((string) ($d['os'] ?? ''));
+        $hw = strtolower((string) ($d['hardware'] ?? ''));
+
+        if (preg_match('~(fortiadc|f5|bigip|netscaler|citrix|a10|kemp|loadbalancer|haproxy)~', $os . ' ' . $hw)) {
+            return 'lb';
+        }
+        if ($layer === 'Firewall') {
+            return 'firewall';
+        }
+        if ($type === 'wireless' || preg_match('~(^|[^a-z])(ap|unifi|aironet|aruba-?instant|cambium)~', $os . ' ' . $hw)) {
+            return 'ap';
+        }
+        if ($type === 'storage' || preg_match('~(netapp|ontap|dell-?emc|powerstore|unity|3par|primera|nimble|purestorage|synology|qnap|brocade|fabricos)~', $os . ' ' . $hw)) {
+            return 'storage';
+        }
+        if (in_array($os, ['vmware', 'esxi', 'vcenter', 'proxmox', 'xenserver', 'hyperv', 'nutanix'], true) || preg_match('~(esxi|vmware esx)~', $hw)) {
+            return 'hypervisor';
+        }
+        if ($type === 'server' || in_array($os, ['linux', 'windows', 'freebsd', 'solaris', 'ibmi'], true)) {
+            return 'server';
+        }
+        if (preg_match('~(iosxr|junos|vyos|routeros|mikrotik|edgeos|vrp|asr|isr|mx\d|router)~', $os . ' ' . $hw) && ! preg_match('~(switch|ex\d|qfx)~', $hw)) {
+            return 'router';
+        }
+        if ($type === 'network' || $type === '' || preg_match('~(switch|eos|nxos|ios|procurve|arubaos|comware|dnos|cumulus|edgeswitch)~', $os)) {
+            return in_array($layer, ['Core', 'Edge', 'Distribution'], true) ? 'l3switch' : 'switch';
+        }
+
+        return 'generic';
+    }
+
+    private function externalKind(string $platform): string
+    {
+        $p = strtolower($platform);
+        if ($p === '' || preg_match('~(juniper mx|asr|isr|router|mikrotik|huawei ne|nokia|7750)~', $p)) {
+            return 'cloud';
+        }
+        if (preg_match('~(switch|catalyst|nexus|arista|procurve|aruba)~', $p)) {
+            return 'switch';
+        }
+        if (preg_match('~(fortigate|palo|asa|firewall|srx)~', $p)) {
+            return 'firewall';
+        }
+        if (preg_match('~(vmware|esx|linux|windows|server)~', $p)) {
+            return 'server';
+        }
+
+        return 'cloud';
     }
 
     /**

@@ -93,7 +93,7 @@
     }
 
     // ---------- Yerleşim ----------
-    var W = 250, H = 120, PER_ROW = 8, SITE_GAP = 150, ROW_GAP = 170, MAX_ROW_W = 2600;
+    var W = 210, H = 140, PER_ROW = 8, SITE_GAP = 150, ROW_GAP = 170, MAX_ROW_W = 2600;
 
     function layeredPositions(vis, perSite) {
         var layers = S.data.layers.map(function (l) { return l.id; });
@@ -217,6 +217,10 @@
             .replace(/^TenGigabitEthernet/i, 'Te').replace(/^GigabitEthernet/i, 'Gi').replace(/^FastEthernet/i, 'Fa')
             .replace(/^Ethernet/i, 'Et').replace(/^Management/i, 'Ma');
     }
+    function nodeIcon(n) {
+        var col = n.external ? '#9AA8BF' : n.status === 'down' || n.status === 'critical' ? '#FFB4B2' : n.status === 'warning' ? '#FFD49A' : '#D6E6F5';
+        return window.PharusIcons ? window.PharusIcons.uri(n.kind || 'generic', col) : '';
+    }
     function nodeLabel(n) { return n.name + (n.ip && n.ip !== n.name ? '\n' + n.ip : ''); }
     function edgeClasses(e) {
         var c = ['st-' + e.state];
@@ -238,7 +242,7 @@
             sitesUsed[n.site] = true;
             els.push({
                 group: 'nodes',
-                data: { id: id, label: nodeLabel(n), status: n.status, icon: n.icon || '', parent: compound ? 'site:' + n.site : undefined },
+                data: { id: id, label: nodeLabel(n), status: n.status, icon: nodeIcon(n), parent: compound ? 'site:' + n.site : undefined },
                 classes: 's-' + n.status + (n.external ? ' external' : '')
             });
         });
@@ -257,16 +261,19 @@
 
     var style = [
         { selector: 'node', style: {
-            'shape': 'round-rectangle', 'width': 172, 'height': 46, 'background-color': '#121C2E',
-            'border-width': 1.5, 'border-color': '#2C3B55', 'label': 'data(label)', 'color': '#E6EDF7',
-            'font-size': 11, 'font-family': 'Inter, "Segoe UI", system-ui, sans-serif', 'font-weight': 600,
-            'text-wrap': 'wrap', 'text-max-width': 130, 'text-valign': 'center', 'text-halign': 'center', 'line-height': 1.35
+            'shape': 'round-rectangle', 'width': 54, 'height': 54, 'background-color': '#13233A',
+            'border-width': 1.5, 'border-color': '#2C4466',
+            'background-image': 'data(icon)', 'background-width': 32, 'background-height': 32, 'background-fit': 'none', 'background-clip': 'none',
+            'label': 'data(label)', 'color': '#E6EDF7', 'font-size': 11, 'font-weight': 600,
+            'font-family': 'Inter, "Segoe UI", system-ui, sans-serif', 'text-wrap': 'wrap', 'text-max-width': 170,
+            'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 7, 'line-height': 1.3,
+            'text-background-color': '#0E1626', 'text-background-opacity': 0.82, 'text-background-padding': 2, 'text-background-shape': 'round-rectangle'
         } },
-        { selector: 'node.s-warning', style: { 'border-color': C.warn, 'border-width': 2 } },
-        { selector: 'node.s-critical', style: { 'border-color': C.crit, 'border-width': 2 } },
-        { selector: 'node.s-down', style: { 'border-color': C.crit, 'border-width': 2.5, 'background-color': '#2A1215' } },
+        { selector: 'node.s-warning', style: { 'border-color': C.warn, 'border-width': 2.5 } },
+        { selector: 'node.s-critical', style: { 'border-color': C.crit, 'border-width': 2.5 } },
+        { selector: 'node.s-down', style: { 'border-color': C.crit, 'border-width': 3, 'background-color': '#3A1A1E' } },
         { selector: 'node.s-maintenance', style: { 'border-color': C.site, 'border-style': 'dashed' } },
-        { selector: 'node.external', style: { 'border-style': 'dashed', 'border-color': C.ext, 'background-color': '#0E1626', 'color': '#A7B3C7', 'font-weight': 500 } },
+        { selector: 'node.external', style: { 'background-opacity': 0, 'border-width': 1, 'border-style': 'dashed', 'border-color': '#3A4A66', 'background-width': 40, 'background-height': 40, 'color': '#A7B3C7', 'font-weight': 500 } },
         { selector: 'node.site', style: {
             'shape': 'round-rectangle', 'background-color': '#1787C9', 'background-opacity': 0.05,
             'border-width': 1, 'border-style': 'dashed', 'border-color': '#2C3B55', 'padding': 34,
@@ -364,7 +371,7 @@
         Object.keys(vis.nodes).forEach(function (id) {
             var n = vis.nodes[id], el = cy.getElementById(id);
             if (!el.length) { return; }
-            el.data('label', nodeLabel(n));
+            el.data({ label: nodeLabel(n), icon: nodeIcon(n) });
             el.classes('s-' + n.status + (n.external ? ' external' : '') + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
         });
         vis.edges.forEach(function (e) {
@@ -490,7 +497,7 @@
     }
 
     function nodePanel(n) {
-        var h = '<div class="pt-ph">' + (n.icon ? '<img src="' + esc(n.icon) + '" alt="">' : '') +
+        var h = '<div class="pt-ph">' + (n.icon && !n.external ? '<img src="' + esc(n.icon) + '" alt="">' : (window.PharusIcons ? '<span class="pt-kind">' + window.PharusIcons.svg(n.kind, '#D6E6F5', 26) + '</span>' : '')) +
             '<div class="pt-ph-main"><h2>' + esc(n.name) + '</h2><div class="pt-muted">' + esc(n.hardware || (n.external ? 'LLDP/CDP ile görülen, Pharus\'ta izlenmeyen cihaz' : '')) + '</div></div>' +
             '<span class="pt-badge-s st-' + esc(n.status) + '">' + esc(stateText(n.status)) + '</span></div>';
         h += '<dl class="pt-dl">';
@@ -498,6 +505,7 @@
         if (n.os || n.version) { h += '<dt>OS</dt><dd>' + esc([n.os, n.version].filter(Boolean).join(' ')) + '</dd>'; }
         h += '<dt>Lokasyon</dt><dd>' + esc(n.location || 'Lokasyonsuz') + '</dd>';
         h += '<dt>Katman</dt><dd>' + esc(layerName(n.layer)) + '</dd>';
+        if (window.PharusIcons) { h += '<dt>Tip</dt><dd>' + esc(window.PharusIcons.labels[n.kind] || n.kind) + '</dd>'; }
         if (!n.external) { h += '<dt>Alarmlar</dt><dd>' + (n.alerts.critical || 0) + ' kritik · ' + (n.alerts.warning || 0) + ' uyarı</dd>'; }
         h += '</dl>';
 
@@ -612,6 +620,14 @@
         if (more) { more.addEventListener('click', function () { S.showAllSites = !S.showAllSites; renderChrome(); }); }
         var all = sitesBox.querySelector('[data-sites-all]');
         if (all) { all.addEventListener('click', function () { S.sitesOff = {}; renderChrome(); render(false); }); }
+        var iconBox = $('pt-icons');
+        if (iconBox && window.PharusIcons) {
+            var present = {};
+            d.nodes.forEach(function (n) { present[n.kind || 'generic'] = 1; });
+            iconBox.innerHTML = window.PharusIcons.kinds.filter(function (k) { return present[k]; }).map(function (k) {
+                return '<span>' + window.PharusIcons.svg(k, '#D6E6F5', 18) + esc(window.PharusIcons.labels[k]) + '</span>';
+            }).join('');
+        }
         var c = '<span class="pt-counter">' + s.devices + ' cihaz</span><span class="pt-counter">' + s.links + ' link</span>';
         if (s.devices_down) { c += '<span class="pt-counter is-crit">' + s.devices_down + ' cihaz down</span>'; }
         if (s.edges_down) { c += '<span class="pt-counter is-crit">' + s.edges_down + ' link down</span>'; }

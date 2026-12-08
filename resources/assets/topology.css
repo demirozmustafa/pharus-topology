@@ -60,6 +60,10 @@
     background-image: radial-gradient(#1A2538 1px, transparent 1px); background-size: 20px 20px;
 }
 .pt-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 16px; border-top: 1px solid var(--line); color: #A7B3C7; font-size: 12px; align-items: center; }
+.pt-legend-icons { padding-bottom: 0; border-top: 1px solid var(--line); gap: 18px; }
+.pt-legend-icons + .pt-legend { border-top: 0; }
+.pt-legend-icons svg { flex: none; }
+.pt-kind { width: 40px; height: 40px; border-radius: 9px; background: #13233A; border: 1px solid #2C4466; display: flex; align-items: center; justify-content: center; flex: none; }
 .pt-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .pt-legend .lg { display: inline-block; width: 22px; }
 .lg-up { border-top: 3px solid var(--ok); }

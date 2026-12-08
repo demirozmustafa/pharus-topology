@@ -108,6 +108,23 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('External', $layers['isp-pe-router']);
     }
 
+    public function testDeviceKindsForIcons(): void
+    {
+        $kinds = array_column($this->sample()['nodes'], 'kind', 'name');
+        $this->assertSame('l3switch', $kinds['arya-bb-sw01']);
+        $this->assertSame('firewall', $kinds['ARYA-CLOUD-FW']);
+        $this->assertSame('switch', $kinds['arya-drc-oobsw']);
+        $this->assertSame('cloud', $kinds['isp-pe-router']);
+        $devices = [
+            $this->device(1, 'esx01', 'X', ['os' => 'vmware', 'type' => 'server']),
+            $this->device(2, 'adc', 'X', ['os' => 'fortiadc', 'type' => 'appliance']),
+            $this->device(3, 'nas', 'X', ['os' => 'ontap', 'type' => 'storage']),
+            $this->device(4, 'srv', 'X', ['os' => 'linux', 'type' => 'server']),
+        ];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, [], [], [], []);
+        $this->assertSame(['hypervisor', 'lb', 'storage', 'server'], array_column($g['nodes'], 'kind'));
+    }
+
     public function testExternalNeighboursAndIgnoredPhones(): void
     {
         $names = array_column($this->sample()['nodes'], 'name');

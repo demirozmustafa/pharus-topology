@@ -22,6 +22,7 @@ class TopologyController extends Controller
         'noc.js' => 'application/javascript',
         'noc.css' => 'text/css',
         'neighbors.js' => 'application/javascript',
+        'icons.js' => 'application/javascript',
         'cytoscape.min.js' => 'application/javascript',
         'cytoscape-svg.js' => 'application/javascript',
         'layout-base.js' => 'application/javascript',

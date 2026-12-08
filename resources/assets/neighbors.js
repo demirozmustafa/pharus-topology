@@ -54,25 +54,28 @@
         if (sub) { sub.textContent = d.edges.length + ' komşu · ' + d.edges.reduce(function (a, e) { return a + e.count; }, 0) + ' link'; }
 
         var els = d.nodes.map(function (n) {
-            return { data: { id: n.id, label: n.name, center: n.id === d.center ? 1 : 0, status: n.status, url: n.url }, classes: (n.id === d.center ? 'center ' : '') + 's-' + n.status + (n.external ? ' ext' : '') };
+            var col = n.status === 'down' || n.status === 'critical' ? '#FFB4B2' : n.status === 'warning' ? '#FFD49A' : (n.external ? '#9AA8BF' : '#D6E6F5');
+            return { data: { id: n.id, label: n.name, center: n.id === d.center ? 1 : 0, status: n.status, url: n.url, icon: window.PharusIcons ? window.PharusIcons.uri(n.kind || 'generic', col) : '' }, classes: (n.id === d.center ? 'center ' : '') + 's-' + n.status + (n.external ? ' ext' : '') };
         }).concat(d.edges.map(function (e) {
             return { data: { id: e.id, source: e.source, target: e.target, color: colorOf(e), w: e.count > 1 ? 4 : 2.5, label: e.count > 1 ? shortPort(e.bundle || e.count + ' link') + ' ' + e.speed_label : e.speed_label }, classes: (e.state === 'down' || e.state === 'degraded' || e.oob || e.external ? 'dash' : '') };
         }));
         var cy = window.cytoscape({
             container: box.querySelector('[data-ptn-map]'), elements: els, userZoomingEnabled: true, boxSelectionEnabled: false,
             style: [
-                { selector: 'node', style: { 'shape': 'round-rectangle', 'width': 120, 'height': 30, 'background-color': '#121C2E', 'border-width': 1.5, 'border-color': '#2C3B55',
-                    'label': 'data(label)', 'color': '#E6EDF7', 'font-size': 10, 'font-weight': 600, 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'ellipsis', 'text-max-width': 110,
+                { selector: 'node', style: { 'shape': 'round-rectangle', 'width': 40, 'height': 40, 'background-color': '#13233A', 'border-width': 1.5, 'border-color': '#2C4466',
+                    'background-image': 'data(icon)', 'background-width': 24, 'background-height': 24, 'background-fit': 'none',
+                    'label': 'data(label)', 'color': '#E6EDF7', 'font-size': 10, 'font-weight': 600, 'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 5,
+                    'text-wrap': 'ellipsis', 'text-max-width': 120, 'text-background-color': '#0E1626', 'text-background-opacity': 0.8, 'text-background-padding': 2,
                     'font-family': 'Inter, "Segoe UI", system-ui, sans-serif' } },
-                { selector: 'node.center', style: { 'background-color': '#17304A', 'border-color': '#3BA3E0', 'border-width': 2.5 } },
+                { selector: 'node.center', style: { 'background-color': '#17304A', 'border-color': '#3BA3E0', 'border-width': 3, 'width': 48, 'height': 48 } },
                 { selector: 'node.s-warning', style: { 'border-color': C.warn } },
                 { selector: 'node.s-critical, node.s-down', style: { 'border-color': C.crit } },
-                { selector: 'node.ext', style: { 'border-style': 'dashed', 'color': '#A7B3C7' } },
+                { selector: 'node.ext', style: { 'border-style': 'dashed', 'background-opacity': 0, 'color': '#A7B3C7' } },
                 { selector: 'edge', style: { 'width': 'data(w)', 'line-color': 'data(color)', 'curve-style': 'bezier', 'label': 'data(label)', 'font-size': 9, 'color': '#A7B3C7',
                     'font-family': '"JetBrains Mono", ui-monospace, Menlo, monospace', 'text-background-color': '#0B1220', 'text-background-opacity': 1, 'text-background-padding': 2 } },
                 { selector: 'edge.dash', style: { 'line-style': 'dashed' } }
             ],
-            layout: { name: 'concentric', concentric: function (n) { return n.data('center') ? 2 : 1; }, levelWidth: function () { return 1; }, minNodeSpacing: 34, padding: 20, animate: false }
+            layout: { name: 'concentric', concentric: function (n) { return n.data('center') ? 2 : 1; }, levelWidth: function () { return 1; }, minNodeSpacing: 70, padding: 20, animate: false }
         });
         cy.on('dbltap', 'node', function (ev) { var u = ev.target.data('url'); if (u) { window.location.href = u; } });
     }

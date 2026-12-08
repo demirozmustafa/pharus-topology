@@ -4,7 +4,7 @@ PharusNMS (LibreNMS) için LLDP/CDP komşuluklarından otomatik üretilen ağ to
 
 Eklenti üç ekran getirir:
 
-- **Topoloji** (`/plugin/topology`): Cihazlar site kutularında ve katmanlarda (ISP → Edge → Firewall → Core → Dağıtım → Cloud → Erişim → Sunucu → OOB) dizilir. Linkler duruma göre renklenir: yeşil up, turuncu yüksek doluluk, kırmızı kesik çizgi down. Port-channel ve MLAG üyeleri tek kenarda toplanır. Bir üye düştüğünde kenar "eksik üye" olarak işaretlenir. Bir cihaza tıklayınca sağ panelde bilgileri, komşuları ve sorunları görünür; çift tıklayınca cihaz sayfası açılır. Ekranda ayrıca:
+- **Topoloji** (`/plugin/topology`): Cihazlar tiplerine göre simgeyle gösterilir: switch, core/L3 switch, router, firewall, load balancer, sunucu, hypervisor, depolama, kablosuz AP ve ISP bulutu. Tip, LibreNMS'teki cihaz tipi, OS ve donanım bilgisinden otomatik çıkarılır. Cihazlar site kutularında ve katmanlarda (ISP → Edge → Firewall → Core → Dağıtım → Cloud → Erişim → Sunucu → OOB) dizilir. Linkler duruma göre renklenir: yeşil up, turuncu yüksek doluluk, kırmızı kesik çizgi down. Port-channel ve MLAG üyeleri tek kenarda toplanır. Bir üye düştüğünde kenar "eksik üye" olarak işaretlenir. Bir cihaza tıklayınca sağ panelde bilgileri, komşuları ve sorunları görünür; çift tıklayınca cihaz sayfası açılır. Ekranda ayrıca:
   - "Yolu izle" ile iki cihaz arasındaki yolu bulma,
   - arama,
   - site, OOB ve dış komşu filtreleri,
@@ -126,7 +126,7 @@ src/Topology/GraphAssembler.php    LLDP/CDP → düğüm/kenar (tekrar eleme, bu
 src/Topology/TopologyRepository.php LibreNMS'ten yetkiye göre okuma
 src/Topology/Config.php            Ayarlar ve varsayılanlar
 src/Topology/LayoutStore.php       Kaydedilen yerleşim
-resources/assets/                  topology.js, noc.js, neighbors.js, CSS ve kütüphaneler
+resources/assets/                  topology.js, noc.js, neighbors.js, icons.js (cihaz simgeleri), CSS ve kütüphaneler
 ```
 
 ### JSON uçları

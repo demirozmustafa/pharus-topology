@@ -36,11 +36,13 @@
 <script>
     window.PTN_ASSETS = window.PTN_ASSETS || {
         cy: @json(route('pharus-topology.asset', ['file' => 'cytoscape.min.js']) . '?v=' . $version),
+        icons: @json(route('pharus-topology.asset', ['file' => 'icons.js']) . '?v=' . $version),
         app: @json(route('pharus-topology.asset', ['file' => 'neighbors.js']) . '?v=' . $version)
     };
     (function () {
         function add(src, cb) { var s = document.createElement('script'); s.src = src; s.onload = cb; document.body.appendChild(s); }
         function go() { if (window.PharusNeighbors) { window.PharusNeighbors.init(); } else { add(window.PTN_ASSETS.app); } }
-        if (window.cytoscape) { go(); } else { add(window.PTN_ASSETS.cy, go); }
+        function icons() { if (window.PharusIcons) { go(); } else { add(window.PTN_ASSETS.icons, go); } }
+        if (window.cytoscape) { icons(); } else { add(window.PTN_ASSETS.cy, icons); }
     })();
 </script>
