@@ -76,6 +76,14 @@
 .lg-degr { border-top: 3px dashed var(--warn); }
 .lg-site { border-top: 2px dashed var(--accent2); }
 .lg-l3 { border-top: 2px dashed #8FA3C0; }
+.pt-legend-media { border-top: 0; padding-top: 0; }
+.lg-sm, .lg-mm, .lg-fiber, .lg-dac { height: 7px; border-radius: 4px; background: var(--ok); box-shadow: 0 0 0 2px #E9C46A; }
+.lg-mm { box-shadow: 0 0 0 2px #4FD1C5; }
+.lg-fiber { box-shadow: 0 0 0 2px #8FC7F0; }
+.lg-dac { box-shadow: 0 0 0 2px #9AA8BF; }
+.lg-cu { border-top: 2px solid var(--ok); }
+.lg-wifi { border-top: 3px dotted var(--ok); }
+.lg-virt { border-top: 2px dashed #8FA3C0; }
 .lg-oob { border-top: 2px dotted var(--dim); }
 .lg-ext { border-top: 2px dashed #6E7D96; }
 .pt-hint { color: var(--muted); }

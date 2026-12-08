@@ -264,14 +264,15 @@
         if (per >= 1e11) { w = 3.5; } else if (per >= 4e10) { w = 3; } else if (per >= 1e10) { w = 2.5; } else if (per >= 1e9) { w = 2; }
         return e.count > 1 ? w + 1.5 : w;
     }
+    var MEDIA_SHORT = { fiber_sm: 'SM', fiber_mm: 'MM', fiber: 'Fiber', dac: 'DAC', copper: 'Bakır', wireless: 'Kablosuz', virtual: 'Sanal' };
+    function mediaTag(e) { return MEDIA_SHORT[e.media] || ''; }
     function edgeLabel(e) {
         var m = e.members[0] || {};
         if (e.state === 'down') { return shortPort(m.local_port) + ' · DOWN'; }
         if (e.state === 'degraded') { return shortPort(e.bundle || 'Bundle') + ' · ' + e.up_count + '/' + e.count + ' up'; }
         var parts = [];
         if (e.bundle) { parts.push(shortPort(e.bundle)); }
-        if (e.inter_site && !e.bundle) { parts.push('Siteler arası'); }
-        parts.push(e.speed_label);
+        if (mediaTag(e)) { parts.push(mediaTag(e) + ' ' + e.speed_label); } else { parts.push(e.speed_label); }
         if (e.util != null) { parts.push(pct(e.util)); }
         return parts.join(' · ');
     }
@@ -293,12 +294,12 @@
         var c = ['st-' + e.state];
         if (e.oob) { c.push('oob'); }
         if (e.external) { c.push('ext'); }
-        if (e.inter_site) { c.push('intersite'); }
         if (e.l3) { c.push('l3'); }
+        if (e.media) { c.push('m-' + e.media); }
         if (e.count > 1) { c.push('bundle'); }
         var a = nodeById(e.source), b = nodeById(e.target);
         if (S.view !== 'free' && a && b && a.layer === b.layer && a._g === b._g) { c.push('samerow'); }
-        if (S.allLabels || e.state !== 'up' || e.count > 1 || e.inter_site) { c.push('lbl'); }
+        if (S.allLabels || e.state !== 'up' || e.count > 1) { c.push('lbl'); }
         return c.join(' ');
     }
 
@@ -363,6 +364,14 @@
         { selector: 'edge.samerow', style: { 'curve-style': 'unbundled-bezier', 'control-point-distances': [-52], 'control-point-weights': [0.5] } },
         { selector: 'edge.intersite', style: { 'line-color': C.site, 'line-style': 'dashed', 'line-dash-pattern': [10, 6], 'color': '#8FCDF2' } },
         { selector: 'edge.ext', style: { 'line-color': C.ext, 'line-style': 'dashed', 'line-dash-pattern': [6, 6] } },
+        // Kablo tipi: renk link durumunu, çizginin kılıfı ve deseni kablo tipini gösterir
+        { selector: 'edge.m-fiber_sm', style: { 'line-outline-width': 2, 'line-outline-color': '#E9C46A' } },
+        { selector: 'edge.m-fiber_mm', style: { 'line-outline-width': 2, 'line-outline-color': '#4FD1C5' } },
+        { selector: 'edge.m-fiber', style: { 'line-outline-width': 2, 'line-outline-color': '#8FC7F0' } },
+        { selector: 'edge.m-dac', style: { 'line-outline-width': 2, 'line-outline-color': '#9AA8BF' } },
+        { selector: 'edge.m-copper', style: { 'line-outline-width': 0 } },
+        { selector: 'edge.m-wireless', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5], 'line-outline-width': 0 } },
+        { selector: 'edge.m-virtual', style: { 'line-style': 'dashed', 'line-dash-pattern': [14, 6], 'line-color': '#8FA3C0', 'line-outline-width': 0 } },
         { selector: 'edge.l3', style: { 'line-color': '#8FA3C0', 'line-style': 'dashed', 'line-dash-pattern': [2, 5], 'width': 2 } },
         { selector: 'edge.oob', style: { 'line-color': C.dim, 'line-style': 'dotted', 'width': 1.5 } },
         { selector: 'edge.st-warning', style: { 'line-color': C.warn, 'line-style': 'solid', 'color': '#FFD49A', 'text-border-color': C.warn, 'text-background-color': '#3A2C14' } },
@@ -600,7 +609,8 @@
             var other = nodeById(e.source === n.id ? e.target : e.source);
             var m = e.members[0] || {};
             var mine = e.source === n.id ? m.local_port : m.remote_port, theirs = e.source === n.id ? m.remote_port : m.local_port;
-            var ports = e.count > 1 ? (e.bundle || e.count + ' link') + ' · ' + e.speed_label : (mine + ' ↔ ' + theirs + ' · ' + e.speed_label);
+            var sp = (mediaTag(e) ? mediaTag(e) + ' ' : '') + e.speed_label;
+            var ports = e.count > 1 ? (e.bundle || e.count + ' link') + ' · ' + sp : (mine + ' ↔ ' + theirs + ' · ' + sp);
             var right = e.state === 'down' ? 'DOWN' : e.state === 'degraded' ? e.up_count + '/' + e.count : (e.oob ? 'yönetim' : pct(e.util));
             h += '<div class="pt-nb" data-edge="' + esc(e.id) + '"><span class="pt-dot s-' + (e.oob && e.state === 'up' ? 'oob' : esc(e.state)) + '"></span>' +
                 '<span class="pt-nb-main"><span class="pt-nb-name">' + esc(other.name) + '</span><span class="pt-mono pt-muted">' + esc(ports) + '</span></span>' +
@@ -632,16 +642,18 @@
     function edgePanel(e) {
         var a = nodeById(e.source), b = nodeById(e.target);
         var h = '<div class="pt-ph"><div class="pt-ph-main"><h2>' + esc(a.name) + ' ↔ ' + esc(b.name) + '</h2>' +
-            '<div class="pt-muted">' + esc([e.bundle, e.speed_label, e.inter_site ? 'siteler arası' : '', e.oob ? 'yönetim' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
+            '<div class="pt-muted">' + esc([e.bundle, e.speed_label, e.oob ? 'yönetim' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
             '<span class="pt-badge-s st-' + esc(e.state) + '">' + esc(stateText(e.state)) + '</span></div>';
         h += '<dl class="pt-dl"><dt>Toplam hız</dt><dd>' + esc(e.speed_label) + '</dd><dt>Doluluk</dt><dd>' + pct(e.util) + '</dd>' +
             '<dt>Üyeler</dt><dd>' + e.up_count + ' / ' + e.count + ' up</dd>' +
+            (e.media_label ? '<dt>Kablo</dt><dd>' + esc(e.media_label) + (e.media_guess ? ' <span class="pt-muted">(SFP bilgisi yok, hız ve port adından tahmin)</span>' : '') + '</dd>' : '') +
             (e.l3 ? '<dt>Kaynak</dt><dd>ARP/MAC eşleşmesi (LLDP/CDP yok, fiziksel kablo olmayabilir)</dd>' : '') + '</dl>';
-        h += '<h3>Fiziksel linkler</h3><table class="pt-table"><thead><tr><th>' + esc(a.name) + '</th><th>' + esc(b.name) + '</th><th>Hız</th><th>Doluluk</th></tr></thead><tbody>';
+        h += '<h3>Fiziksel linkler</h3><table class="pt-table"><thead><tr><th>' + esc(a.name) + '</th><th>' + esc(b.name) + '</th><th>Kablo</th><th>Hız</th><th>Doluluk</th></tr></thead><tbody>';
         e.members.forEach(function (m) {
             var u = m.util == null ? 0 : Math.min(100, m.util);
             var col = !m.up ? C.crit : (m.util >= S.data.thresholds.critical ? C.crit : m.util >= S.data.thresholds.warning ? C.warn : C.ok);
-            h += '<tr><td class="pt-mono">' + esc(m.local_port) + '</td><td class="pt-mono">' + esc(m.remote_port) + '</td><td class="pt-mono">' + esc(m.speed_label) + '</td><td class="pt-mono">' +
+            h += '<tr><td class="pt-mono">' + esc(m.local_port) + '</td><td class="pt-mono">' + esc(m.remote_port) + '</td><td title="' + esc(m.xcvr || (m.media_guess ? 'Tahmini' : '')) + '">' + esc((m.media_label || '—') + (m.media_guess && m.media_label ? '?' : '')) +
+                (m.xcvr ? '<div class="pt-muted pt-mono" style="font-size:10px">' + esc(m.xcvr) + '</div>' : '') + '</td><td class="pt-mono">' + esc(m.speed_label) + '</td><td class="pt-mono">' +
                 (m.up ? pct(m.util) + '<div class="pt-bar"><i style="width:' + u + '%;background:' + col + '"></i></div>' : '<span style="color:#FFB4B2">DOWN</span>') + '</td></tr>';
         });
         h += '</tbody></table><div class="pt-muted" style="margin-top:8px">Kaynak: ' + esc(Array.from(new Set(e.members.map(function (m) { return m.protocol; }))).join(', ')) + '</div>';

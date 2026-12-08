@@ -63,11 +63,11 @@
                     <label class="col-sm-4 control-label" for="pt-sources">Bağlantı kaynakları</label>
                     <div class="col-sm-6">
                         <select id="pt-sources" name="settings[link_sources]" class="form-control">
-                            <option value="auto" @selected($values['link_sources'] == 'auto')>LibreNMS network map ile aynı (network_map_items)</option>
-                            <option value="xdp_mac" @selected($values['link_sources'] == 'xdp_mac')>LLDP/CDP + ARP/MAC eşleşmesi</option>
-                            <option value="xdp" @selected($values['link_sources'] == 'xdp')>Yalnızca LLDP/CDP</option>
+                            <option value="xdp" @selected($values['link_sources'] == 'xdp')>Yalnızca LLDP/CDP (önerilen: gerçek kablolar)</option>
+                            <option value="xdp_mac" @selected($values['link_sources'] == 'xdp_mac')>LLDP/CDP + ARP/MAC (yalnızca LLDP komşusu olmayan cihazlar için)</option>
+                            <option value="auto" @selected($values['link_sources'] == 'auto')>LibreNMS network_map_items ayarını izle</option>
                         </select>
-                        <span class="help-block">ARP/MAC eşleşmesi, LLDP konuşmayan cihazları (ör. FortiGate) da bağlar. Aynı cihaz çifti arasında LLDP/CDP kablosu varsa ARP/MAC bağlantısı ayrıca çizilmez.</span>
+                        <span class="help-block">ARP/MAC eşleşmesi kablo değildir; iki cihazın aynı ağda olduğunu gösterir (ör. firewall yönetim VLAN'ının ağ geçidiyse tüm switch'lerle "komşu" görünür). Bu yüzden yalnızca hiç LLDP/CDP komşusu olmayan bir cihazı haritaya tek bağlantıyla iliştirmek için kullanılır.</span>
                     </div>
                 </div>
                 <div class="form-group">

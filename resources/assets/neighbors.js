@@ -17,7 +17,7 @@
         if (e.state === 'critical') { return C.crit; }
         if (e.state === 'warning' || e.state === 'degraded') { return C.warn; }
         if (e.oob || e.external) { return C.dim; }
-        return e.inter_site ? C.site : C.ok;
+        return C.ok;
     }
 
     function init() {

@@ -82,14 +82,24 @@
                 <button type="button" data-zoom="fit" title="Tümünü sığdır">Tümü</button>
             </div>
             <div class="pt-legend pt-legend-icons" id="pt-icons" aria-label="Simgeler"></div>
+            <div class="pt-legend pt-legend-media">
+                <span class="pt-muted">Kablo:</span>
+                <span><i class="lg lg-sm"></i>Fiber SM</span>
+                <span><i class="lg lg-mm"></i>Fiber MM</span>
+                <span><i class="lg lg-fiber"></i>Fiber (tipi bilinmiyor)</span>
+                <span><i class="lg lg-dac"></i>DAC</span>
+                <span><i class="lg lg-cu"></i>Bakır</span>
+                <span><i class="lg lg-wifi"></i>Kablosuz</span>
+                <span><i class="lg lg-virt"></i>Sanal / tünel</span>
+                <span class="pt-hint">Renk link durumunu, kılıf kablo tipini gösterir</span>
+            </div>
             <div class="pt-legend">
                 <span><i class="lg lg-up"></i>Up · &lt;%<span class="pt-thr-warn">70</span></span>
                 <span><i class="lg lg-warn"></i>%<span class="pt-thr-warn">70</span>+ doluluk</span>
                 <span><i class="lg lg-crit"></i>%<span class="pt-thr-crit">90</span>+ doluluk</span>
                 <span><i class="lg lg-down"></i>Down</span>
                 <span><i class="lg lg-degr"></i>Bundle'da üye down</span>
-                <span><i class="lg lg-site"></i>Siteler arası</span>
-                <span><i class="lg lg-l3"></i>ARP/MAC (LLDP yok)</span>
+                <span><i class="lg lg-l3"></i>ARP/MAC (kablo değil, aynı ağ)</span>
                 <span><i class="lg lg-oob"></i>OOB / yönetim</span>
                 <span><i class="lg lg-ext"></i>Dış komşu</span>
                 <span class="pt-spacer"></span>

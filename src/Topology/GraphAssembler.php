@@ -73,6 +73,17 @@ final class GraphAssembler
         $seenLocalPorts = [];
 
         // Sıra: LLDP/CDP (iki ucu bilinen) → LLDP/CDP (eksik uç) → ARP/MAC; tekrarlar ilk görülende kalır
+        // ARP/MAC yalnızca LLDP/CDP komşusu olmayan cihazları bağlamak için (ARP = aynı ağ, kablo değil)
+        $hasXdp = [];
+        foreach ($links as $l) {
+            if (strtolower((string) ($l['protocol'] ?? '')) !== 'mac') {
+                $hasXdp[(int) $l['local_device_id']] = true;
+                if (! empty($l['remote_device_id'])) {
+                    $hasXdp[(int) $l['remote_device_id']] = true;
+                }
+            }
+        }
+        $macAttached = [];
         $rank = fn (array $l) => (strtolower((string) ($l['protocol'] ?? '')) === 'mac' ? 2 : 0) + (empty($l['remote_port_id']) ? 1 : 0);
         usort($links, fn ($a, $b) => $rank($a) <=> $rank($b));
         $xdpPairs = [];
@@ -113,8 +124,15 @@ final class GraphAssembler
                     continue;
                 }
                 $devPair = min($ld, $rd) . '-' . max($ld, $rd);
-                if ($isMac && isset($xdpPairs[$devPair])) {
-                    continue; // LLDP/CDP kablosu zaten var; L3 komşuluğu ayrıca çizme
+                if ($isMac) {
+                    if (isset($xdpPairs[$devPair]) || (isset($hasXdp[$ld]) && isset($hasXdp[$rd]))) {
+                        continue; // iki uç da LLDP/CDP ile zaten haritada; ARP komşuluğu kablo değildir
+                    }
+                    $orphan = isset($hasXdp[$ld]) ? $rd : $ld;
+                    if (isset($macAttached[$orphan])) {
+                        continue; // LLDP'siz cihazı tek bir ARP bağlantısıyla haritaya iliştir
+                    }
+                    $macAttached[$orphan] = true;
                 }
                 if (! $isMac) {
                     $xdpPairs[$devPair] = true;
@@ -151,10 +169,10 @@ final class GraphAssembler
                     $nodes[$target] = [
                         'id' => $target,
                         'device_id' => null,
-                        'name' => $rh,
+                        'name' => self::neighbourName($rh, $platform),
                         'hostname' => $rh,
                         'ip' => '',
-                        'hardware' => $platform,
+                        'hardware' => $platform !== '' ? $platform : (self::neighbourName($rh, '') !== $rh ? $rh : ''),
                         'os' => '',
                         'version' => (string) ($l['remote_version'] ?? ''),
                         'site' => $nodes['d' . $ld]['site'],
@@ -189,6 +207,7 @@ final class GraphAssembler
                 'local_parent' => isset($parentOf[$lp]) ? ($ports[$parentOf[$lp]]['name'] ?? null) : null,
                 'remote_parent' => ($rp > 0 && isset($parentOf[$rp])) ? ($ports[$parentOf[$rp]]['name'] ?? null) : null,
                 'local_alias' => (string) ($localPort['alias'] ?? ''),
+                'media' => self::linkMedia($localPort, $remotePort, (int) ($localPort['speed'] ?? $remotePort['speed'] ?? 0)),
                 'from' => $source,
             ];
 
@@ -308,6 +327,9 @@ final class GraphAssembler
             'speed' => $speed,
             'speed_label' => $l3Only ? 'L3' : ($count > 1 ? $count . '×' : '') . self::speedLabel($count > 0 ? (int) ($speed / $count) : 0),
             'l3' => $l3Only,
+            'media' => $edgeMedia = $l3Only ? 'l3' : self::majorityMedia($list),
+            'media_label' => self::MEDIA_LABELS[$edgeMedia] ?? '',
+            'media_guess' => ! $l3Only && count(array_filter($list, fn ($m) => $m['media']['guess'])) === count($list),
             'util' => $util,
             'state' => $state,
             'bundle' => $bundle,
@@ -324,6 +346,10 @@ final class GraphAssembler
                 'util' => empty($m['mac']) && $m['speed'] > 0 && $m['up'] ? round(max($m['in_rate'], $m['out_rate']) * 8 / $m['speed'] * 100, 1) : null,
                 'up' => $m['up'],
                 'protocol' => $m['protocol'],
+                'media' => $m['media']['type'],
+                'media_label' => self::MEDIA_LABELS[$m['media']['type']] ?? '',
+                'media_guess' => $m['media']['guess'],
+                'xcvr' => $m['media']['xcvr'],
             ], $list),
         ];
     }
@@ -613,6 +639,24 @@ final class GraphAssembler
     }
 
     /**
+     * Bazı cihazlar LLDP/CDP'de ad yerine sistem açıklaması gönderir ("Cisco IOS Software, C860 Software (...)").
+     * Haritada kısa ve okunur bir ad göster; tam metin panelde donanım olarak kalır.
+     */
+    public static function neighbourName(string $remoteHostname, string $platform): string
+    {
+        $rh = trim($remoteHostname);
+        if (mb_strlen($rh) <= 40 && ! preg_match('~,|\(|software|version~i', $rh)) {
+            return $rh;
+        }
+        if (preg_match('~^(cisco)\s+ios(?:-xe)?\s+software,?\s+([A-Za-z0-9-]+)~i', $rh, $m)) {
+            return 'Cisco ' . preg_replace('~-?software$~i', '', $m[2]);
+        }
+        $first = trim(preg_split('~[,(\n]~', $rh)[0]);
+
+        return mb_strlen($first) > 32 ? mb_substr($first, 0, 30) . '…' : ($first !== '' ? $first : 'Bilinmeyen komşu');
+    }
+
+    /**
      * Pharus'ta izlenmeyen LLDP/CDP komşusunun simgesi. LLDP komşuları çoğunlukla ağ cihazıdır;
      * bulut simgesi yalnızca ISP / operatör cihazı olduğu anlaşılanlara verilir.
      */
@@ -633,11 +677,14 @@ final class GraphAssembler
         if (preg_match('~(linux|windows|server|ubuntu|debian|centos|red hat)~', $p)) {
             return 'server';
         }
-        if (preg_match('~(access ?point|aironet|unifi ?ap|aruba ap|cambium|(^|[-_])ap\d)~', $p . ' ' . $h)) {
+        if (preg_match('~(access ?point|aironet|unifi ?ap|aruba ap|cambium|(^|[-_ ])ap\d*($|[-_ ]))~i', $p . ' ' . $hostname) || preg_match('~AP\d*$~', $hostname)) {
             return 'ap';
         }
-        if (preg_match('~(juniper mx|asr\d|isr\d|router|mikrotik|routeros|huawei ne|nokia 7750|vyos)~', $p)) {
+        if (preg_match('~(juniper mx|asr\d|isr\d|router|mikrotik|routeros|huawei ne|nokia 7750|vyos|c8\d\d|c19\d\d|c29\d\d|c39\d\d|c11\d\d)~', $p . ' ' . $h)) {
             return 'router';
+        }
+        if (preg_match('~(ipecs|emg\d|pbx|santral|avaya|mitel|3cx|grandstream|ip ?phone|polycom|yealink|printer|camera|nvr|dvr|ups)~', $p . ' ' . $h)) {
+            return 'generic';
         }
 
         return 'switch';
@@ -701,6 +748,76 @@ final class GraphAssembler
     {
         return (string) ($port['type'] ?? '') === 'ieee8023adLag'
             || (bool) preg_match('~^(po|port-channel|bond|ae|lag|trk|bridge-aggregation|eth-trunk)~i', (string) ($port['name'] ?? ''));
+    }
+
+    public const MEDIA_LABELS = [
+        'fiber_sm' => 'Fiber SM', 'fiber_mm' => 'Fiber MM', 'fiber' => 'Fiber', 'dac' => 'DAC', 'copper' => 'Bakır',
+        'wireless' => 'Kablosuz', 'virtual' => 'Sanal', 'l3' => 'ARP/MAC', 'unknown' => '',
+    ];
+
+    /**
+     * Link kablo tipi. Önce SFP/transceiver kaydı (tip, konnektör, kablo, dalga boyu), sonra port tipi ve adı.
+     * Transceiver bilgisi yoksa hıza ve port adına göre tahmin edilir (guess = true).
+     *
+     * @param  array<string, mixed>|null  $a
+     * @param  array<string, mixed>|null  $b
+     * @return array{type: string, guess: bool, xcvr: string}
+     */
+    public static function linkMedia(?array $a, ?array $b, int $speed): array
+    {
+        foreach ([$a, $b] as $p) {
+            if ($p && ! empty($p['xcvr'])) {
+                $x = $p['xcvr'];
+                $txt = strtolower($x['type'] . ' ' . $x['connector'] . ' ' . $x['cable']);
+                $desc = trim(implode(' ', array_filter([$x['vendor'], $x['model'], $x['type']])));
+                if (preg_match('~(copper pigtail|twinax|dac|passive cable|active cable|[0-9]base-?cr|cr4?\b|direct attach)~', $txt)) {
+                    return ['type' => 'dac', 'guess' => false, 'xcvr' => $desc];
+                }
+                if (preg_match('~(base-?t\b|rj-?45|copper)~', $txt)) {
+                    return ['type' => 'copper', 'guess' => false, 'xcvr' => $desc];
+                }
+                $wl = (int) $x['wavelength'];
+                if (preg_match('~(base-?(lr|er|zr|lx|ex|zx|bx)|lr4|er4|\bsm\b|single|smf|os2)~', $txt) || $wl >= 1270) {
+                    return ['type' => 'fiber_sm', 'guess' => false, 'xcvr' => $desc];
+                }
+                if (preg_match('~(base-?(sr|sx)|sr4|\bmm\b|multi|mmf|om[1-5])~', $txt) || ($wl > 0 && $wl < 1000)) {
+                    return ['type' => 'fiber_mm', 'guess' => false, 'xcvr' => $desc];
+                }
+
+                return ['type' => 'fiber', 'guess' => false, 'xcvr' => $desc];
+            }
+        }
+        $names = strtolower(($a['name'] ?? '') . ' ' . ($b['name'] ?? ''));
+        $types = ($a['type'] ?? '') . ' ' . ($b['type'] ?? '');
+        if (str_contains($types, 'ieee80211') || preg_match('~(wlan|radio|wifi|ath\d|wl\d)~', $names)) {
+            return ['type' => 'wireless', 'guess' => false, 'xcvr' => ''];
+        }
+        if (preg_match('~(tunnel|propVirtual|l2vlan|l3ipvlan|softwareLoopback)~', $types) || preg_match('~(^|\s)(tun|tunnel|ipsec|gre|vti|vlan)~', $names)) {
+            return ['type' => 'virtual', 'guess' => false, 'xcvr' => ''];
+        }
+        if ($speed >= 10_000_000_000 || preg_match('~(^|\s)(te|tengig|twe|twentyfive|fo|forty|hu|hundred|xe-|et-|sfp)~', $names)) {
+            return ['type' => 'fiber', 'guess' => true, 'xcvr' => ''];
+        }
+        if ($speed > 0) {
+            return ['type' => 'copper', 'guess' => true, 'xcvr' => ''];
+        }
+
+        return ['type' => 'unknown', 'guess' => true, 'xcvr' => ''];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $list
+     */
+    private static function majorityMedia(array $list): string
+    {
+        $count = [];
+        foreach ($list as $m) {
+            $t = $m['media']['type'];
+            $count[$t] = ($count[$t] ?? 0) + ($m['media']['guess'] ? 1 : 10); // kesin bilgi tahminden ağır basar
+        }
+        arsort($count);
+
+        return (string) array_key_first($count);
     }
 
     public static function speedLabel(int $bps): string

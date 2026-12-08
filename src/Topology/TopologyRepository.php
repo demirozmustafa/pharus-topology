@@ -98,6 +98,23 @@ final class TopologyRepository
                 });
         }
 
+        // Kablo tipi için SFP/transceiver bilgisi (LibreNMS 24.x+; tablo yoksa sessizce atla)
+        if ($ports && \Illuminate\Support\Facades\Schema::hasTable('transceivers')) {
+            foreach (array_chunk(array_keys($ports), 1000) as $chunk) {
+                DB::table('transceivers')->whereIn('port_id', $chunk)
+                    ->get(['port_id', 'type', 'connector', 'cable', 'wavelength', 'distance', 'vendor', 'model'])
+                    ->each(function ($t) use (&$ports): void {
+                        if (isset($ports[(int) $t->port_id])) {
+                            $ports[(int) $t->port_id]['xcvr'] = [
+                                'type' => (string) $t->type, 'connector' => (string) $t->connector, 'cable' => (string) $t->cable,
+                                'wavelength' => (int) $t->wavelength, 'distance' => (int) $t->distance,
+                                'vendor' => trim((string) $t->vendor), 'model' => trim((string) $t->model),
+                            ];
+                        }
+                    });
+            }
+        }
+
         $alerts = [];
         if ($deviceIds) {
             DB::table('alerts')

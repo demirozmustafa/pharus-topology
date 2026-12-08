@@ -175,7 +175,7 @@ final class GraphAssemblerTest extends TestCase
             $mac(1, 1, 2, 2), $mac(3, 1, 4, 2), $mac(2, 2, 1, 1),   // sw-fw: yalnızca ARP/MAC, iki VLAN
             $this->link(5, 1, 6, 3), $mac(7, 1, 8, 3),             // sw-sw2: LLDP var, MAC atlanmalı
         ];
-        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, [], []);
+        $g = (new GraphAssembler(new Config(['link_sources' => 'xdp_mac'])))->assemble($devices, $ports, $links, [], []);
         $fw = $this->edge($g, 'd1', 'd2');
         $this->assertNotNull($fw, 'LLDP olmayan firewall ARP/MAC ile bağlanmalı');
         $this->assertTrue($fw['l3']);
@@ -242,6 +242,73 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('switch', $kinds['depo-sw01'], 'bilinmeyen LLDP komşusu bulut değil switch');
         $this->assertSame('cloud', $kinds['ist-pe01']);
         $this->assertSame(2, $g['summary']['external']);
+    }
+
+    public function testArpAdjacencyDoesNotWireUpLldpDevices(): void
+    {
+        // Firewall yönetim VLAN'ının ağ geçidi: ARP tablosunda tüm switch'ler var. Switch'lerin hepsi LLDP ile zaten bağlı.
+        $devices = [$this->device(1, 'fw', 'X', ['type' => 'firewall', 'os' => 'fortigate']), $this->device(2, 'core', 'X'), $this->device(3, 'acc1', 'X'), $this->device(4, 'acc2', 'X'), $this->device(5, 'kamera-nvr', 'X', ['type' => 'server'])];
+        $ports = [];
+        foreach (range(1, 12) as $p) {
+            $ports[$p] = $this->port($p, 0, 'p' . $p);
+        }
+        $mac = fn ($lp, $ld, $rp, $rd) => array_merge($this->link($lp, $ld, $rp, $rd), ['protocol' => 'mac']);
+        $links = [
+            $this->link(1, 1, 2, 2), $this->link(3, 2, 4, 3), $this->link(5, 2, 6, 4),   // fw-core, core-acc1, core-acc2 (LLDP)
+            $mac(7, 1, 4, 3), $mac(8, 1, 6, 4),                                          // fw ARP'ında acc1/acc2: çizilmemeli
+            $mac(9, 1, 10, 5), $mac(11, 2, 12, 5),                                       // LLDP'siz NVR: tek bağlantıyla iliştir
+        ];
+        $g = (new GraphAssembler(new Config(['link_sources' => 'xdp_mac'])))->assemble($devices, $ports, $links, [], []);
+        $this->assertNull($this->edge($g, 'd1', 'd3'));
+        $this->assertNull($this->edge($g, 'd1', 'd4'));
+        $nvr = array_values(array_filter($g['edges'], fn ($e) => $e['source'] === 'd5' || $e['target'] === 'd5'));
+        $this->assertSame(1, count($nvr), 'LLDP\'siz cihaz tek ARP bağlantısıyla');
+        $this->assertSame(3 + 1, count($g['edges']));
+    }
+
+    public function testNeighbourNamesAndKinds(): void
+    {
+        $this->assertSame('Cisco C860', GraphAssembler::neighbourName('Cisco IOS Software, C860 Software (C860VAE-ADVSECURITYK9-M), Version 15.4(3)M3, RELEASE SOFTWARE (fc2) Technical Support: http://www.cisco.com', ''));
+        $this->assertSame('MagazaAP', GraphAssembler::neighbourName('MagazaAP', ''));
+        $devices = [$this->device(1, 'core', 'X')];
+        $ports = [];
+        foreach (range(1, 4) as $p) {
+            $ports[$p] = $this->port($p, 1, 'p' . $p);
+        }
+        $links = [
+            $this->link(1, 1, null, 0, 'MagazaAP', 'eth0', ''),
+            $this->link(2, 1, null, 0, 'Cisco IOS Software, C860 Software (C860VAE-ADVSECURITYK9-M), Version 15.4(3)M3', 'Fa0', ''),
+            $this->link(3, 1, null, 0, 'iPECS eMG80', 'LAN', ''),
+            $this->link(4, 1, null, 0, 'DEPOSW', 'Gi0/1', ''),
+        ];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, $links, [], []);
+        $kinds = array_column($g['nodes'], 'kind', 'name');
+        $this->assertSame('ap', $kinds['MagazaAP']);
+        $this->assertSame('router', $kinds['Cisco C860']);
+        $this->assertSame('generic', $kinds['iPECS eMG80']);
+        $this->assertSame('switch', $kinds['DEPOSW']);
+    }
+
+    public function testCableMediaFromTransceiversAndPortTypes(): void
+    {
+        $x = fn (string $type, string $conn = 'LC', string $cable = '', int $wl = 0) => ['type' => $type, 'connector' => $conn, 'cable' => $cable, 'wavelength' => $wl, 'distance' => 0, 'vendor' => 'Arista', 'model' => 'SFP-10G'];
+        $p = fn (string $name, int $speed, ?array $xcvr = null, string $type = 'ethernetCsmacd') => array_filter(['name' => $name, 'speed' => $speed, 'type' => $type, 'xcvr' => $xcvr]);
+        $this->assertSame('fiber_sm', GraphAssembler::linkMedia($p('Et1', 10_000_000_000, $x('10GBASE-LR', 'LC', '', 1310)), null, 0)['type']);
+        $this->assertSame('fiber_mm', GraphAssembler::linkMedia($p('Et1', 10_000_000_000, $x('10GBASE-SR', 'LC', '', 850)), null, 0)['type']);
+        $this->assertSame('dac', GraphAssembler::linkMedia($p('Et1', 25_000_000_000, $x('25GBASE-CR', 'Copper pigtail')), null, 0)['type']);
+        $this->assertSame('copper', GraphAssembler::linkMedia($p('Gi1/0/1', 1_000_000_000, $x('1000BASE-T', 'RJ45')), null, 0)['type']);
+        $this->assertSame('wireless', GraphAssembler::linkMedia($p('wlan0', 300_000_000, null, 'ieee80211'), null, 0)['type']);
+        $this->assertSame('virtual', GraphAssembler::linkMedia($p('tunnel.1', 0, null, 'tunnel'), null, 0)['type']);
+        $guess = GraphAssembler::linkMedia($p('Gi1/0/2', 1_000_000_000), $p('port3', 1_000_000_000), 1_000_000_000);
+        $this->assertSame(['copper', true], [$guess['type'], $guess['guess']]);
+        // Kenar: SFP bilgisi olan üye tahmini olandan ağır basar
+        $devices = [$this->device(1, 'a', 'X'), $this->device(2, 'b', 'X')];
+        $ports = [1 => array_merge($this->port(1, 1, 'Et1', 10_000_000_000), ['xcvr' => $x('10GBASE-LR', 'LC', '', 1310)]), 2 => $this->port(2, 2, 'Et1', 10_000_000_000)];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, [$this->link(1, 1, 2, 2)], [], []);
+        $this->assertSame('fiber_sm', $g['edges'][0]['media']);
+        $this->assertSame('Fiber SM', $g['edges'][0]['media_label']);
+        $this->assertSame(false, $g['edges'][0]['media_guess']);
+        $this->assertSame('Arista SFP-10G 10GBASE-LR', $g['edges'][0]['members'][0]['xcvr']);
     }
 
     public function testInvalidRulesAreIgnoredAndSpeedLabels(): void

@@ -56,7 +56,7 @@ final class Config
             'layer_rules' => self::DEFAULT_LAYER_RULES,
             'site_aliases' => self::DEFAULT_SITE_ALIASES,
             'show_external' => '1',
-            'link_sources' => 'auto',
+            'link_sources' => 'xdp',
             'default_grouping' => 'group',
             'group_ignore' => '^(firewalls?|esxi servers?)$',
             'external_ignore' => self::DEFAULT_EXTERNAL_IGNORE,
@@ -85,8 +85,9 @@ final class Config
     }
 
     /**
-     * ARP/MAC tabanlı bağlantılar da çizilsin mi?
-     * auto: LibreNMS'in network_map_items ayarını izler (varsayılanı xdp + mac), xdp: yalnızca LLDP/CDP, xdp_mac: ikisi.
+     * ARP/MAC eşleşmesi de kullanılsın mı? ARP komşuluğu kablo değildir (aynı ağda olmak demektir), bu yüzden
+     * varsayılan yalnızca LLDP/CDP'dir. Açıksa yalnızca hiç LLDP/CDP komşusu olmayan cihazları bağlamak için kullanılır.
+     * xdp: yalnızca LLDP/CDP (varsayılan), xdp_mac: + ARP/MAC, auto: LibreNMS network_map_items ayarını izler.
      */
     public function includeMac(): bool
     {
@@ -97,9 +98,16 @@ final class Config
         if ($mode === 'xdp_mac') {
             return true;
         }
-        $items = class_exists(\App\Facades\LibrenmsConfig::class)
-            ? \App\Facades\LibrenmsConfig::get('network_map_items', ['xdp', 'mac'])
-            : ['xdp', 'mac'];
+        $items = ['xdp'];
+        try {
+            if (class_exists(\App\Facades\LibrenmsConfig::class)) {
+                $items = \App\Facades\LibrenmsConfig::get('network_map_items', ['xdp', 'mac']);
+            } elseif (class_exists(\LibreNMS\Config::class)) {
+                $items = \LibreNMS\Config::get('network_map_items', ['xdp', 'mac']);
+            }
+        } catch (\Throwable) {
+            $items = ['xdp'];
+        }
 
         return in_array('mac', (array) $items, true);
     }

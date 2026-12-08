@@ -16,6 +16,8 @@ Eklenti üç ekran getirir:
   - **Katmanlı:** Katmanlar tüm sitelerde aynı hizada durur.
   - **Lokasyon:** Siteler sıkı bir ızgarada yer alır.
   - **Serbest:** Kuvvet tabanlı yerleşim kullanılır.
+- **Kablo tipleri**: Her linkin kablo tipi Pharus'un SFP/transceiver kaydından (tip, konnektör, kablo, dalga boyu) ve port tipinden çıkarılır: Fiber SM, Fiber MM, DAC, Bakır, Kablosuz, Sanal/tünel. Çizginin rengi link durumunu, kılıfı kablo tipini gösterir (SM sarı, MM turkuaz, DAC gri kılıf; bakır ince düz çizgi; kablosuz noktalı). Etikette "SM 10G", "Bakır 1G" gibi yazar; link panelinde her üyenin SFP modeli görünür. SFP kaydı olmayan portlarda tip hız ve port adından tahmin edilir ve panelde "tahmini" diye belirtilir.
+- **Bağlantı kaynağı**: Varsayılan yalnızca LLDP/CDP'dir, yani gerçek kablolar. ARP/MAC eşleşmesi kablo değildir; iki cihazın aynı ağda olduğunu gösterir. Ayardan açılırsa yalnızca hiç LLDP/CDP komşusu olmayan cihazları tek bağlantıyla haritaya iliştirmek için kullanılır.
 - **Cihaz çevresi** (`/plugin/topology?device=ID&depth=2`): Pharus'un cihaz sayfasındaki Neighbours › Map ekranının yerini tutar. Seçilen cihazın komşuları 1–3 atlama derinliğe kadar, aynı veriyle (LibreNMS `network_map_items`) ama simgeli ve katmanlı çizilir. Haritada bir cihaza çift tıklamak o cihazın çevresine geçer.
 - **Gruplama**: Kutular varsayılan olarak LibreNMS **cihaz gruplarıdır**. Bir cihaz birden çok gruptaysa en dar grubuna konur; Firewalls gibi işlev grupları ayardan dışarıda bırakılabilir. "Bağlantı kümesi" (birbirine kablolu cihazlar), "Lokasyon" ya da "Gruplama yok" da seçilebilir. Lokasyon kaydı, bağlı olduğu cihazların çoğundan farklı olan cihazlar özet panelinde "Lokasyon kaydı tutarsız" diye listelenir.
 - **Kayıtlı haritalar** ("Haritalar" menüsü): Ekrandaki görünüm (gruplama, filtreler, cihaz çevresi, haritadan çıkarılan cihazlar, elle düzenlenen yerleşim) adıyla kaydedilir ve listeden tek tıkla açılır. Harita içeriği her açılışta güncel LLDP/CDP verisinden yeniden çizilir. Kaydetmek için global okuma yetkisi yeterlidir; haritayı oluşturan kişi ya da yönetici güncelleyip silebilir. Haritalar `storage/app/pharus-topology/maps.json` dosyasında tutulur.
@@ -23,14 +25,9 @@ Eklenti üç ekran getirir:
 - **Cihaz sayfasında "Komşular" kartı**: Cihazın küçük komşuluk haritası ile yerel port, komşu, uzak port, hız ve doluluk tablosu. LLDP/CDP komşusu olmayan cihazlarda kart görünmez.
 - **NOC modu** (`/plugin/topology/noc`): Duvar ekranı için tam ekran, koyu, 30 saniyede bir yenilenen özet. Üstte büyük sayılar (up cihaz, kritik alarm, uyarı, sorunlu link) yer alır. Altında site sağlık kartları ve aktif sorun listesi bulunur. SSL sertifikası gibi düşük öncelikli alarmlar listede gizlenir, yalnızca sayıları gösterilir.
 
-Eklenti dependency map'i (elle girilen parent/child ilişkileri) kullanmaz. Kablolamayı LibreNMS network map'iyle aynı kaynaklardan otomatik çıkarır:
+Eklenti dependency map'i (elle girilen parent/child ilişkileri) kullanmaz. Kablolamayı LLDP/CDP komşuluklarından (`links` tablosu) otomatik çıkarır; isteğe bağlı olarak ARP/MAC eşleşmesi (`ipv4_mac`, `ipv4_addresses`) yalnızca LLDP'siz cihazları iliştirmek için kullanılabilir.
 
-- **LLDP/CDP** (`links` tablosu): Fiziksel kablo ve uç portlar.
-- **ARP/MAC eşleşmesi** (`ipv4_mac` ve `ipv4_addresses`): LLDP konuşmayan cihazları (ör. FortiGate) da bağlar. Haritada "L3" etiketli, noktalı çizgiyle gösterilir. Aynı cihaz çifti arasında LLDP/CDP kablosu varsa ARP/MAC bağlantısı ayrıca çizilmez.
-
-Hangi kaynakların kullanılacağı varsayılan olarak LibreNMS'in `network_map_items` ayarını izler (varsayılanı `xdp` + `mac`). Ayar ekranından değiştirilebilir.
-
-Eklenti LibreNMS tablolarına yazmaz, yalnızca okur. Kullandığı tablolar: `links`, `ipv4_mac`, `ipv4_addresses`, `ports`, `ports_stack`, `devices`, `locations`, `alerts` ve `alert_rules`. Kullanıcı yalnızca yetkisi olan cihazları görür. Elle kaydedilen yerleşim `storage/app/pharus-topology/` altında JSON olarak tutulur.
+Eklenti LibreNMS tablolarına yazmaz, yalnızca okur. Kullandığı tablolar: `links`, `ipv4_mac`, `ipv4_addresses`, `ports`, `transceivers`, `ports_stack`, `devices`, `locations`, `alerts` ve `alert_rules`. Kullanıcı yalnızca yetkisi olan cihazları görür. Elle kaydedilen yerleşim `storage/app/pharus-topology/` altında JSON olarak tutulur.
 
 ## Gereksinimler
 

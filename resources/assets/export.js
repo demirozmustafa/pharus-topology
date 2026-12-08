@@ -70,12 +70,13 @@
         });
         var edges = cy.edges().map(function (el) {
             var e = edgesById[el.id()] || {};
-            var dashed = e.state === 'down' || e.state === 'degraded' || e.oob || e.external || e.l3 || e.inter_site;
+            var dashed = e.state === 'down' || e.state === 'degraded' || e.oob || e.external || e.l3 || e.media === 'virtual' || e.media === 'wireless';
             var color = STATE_COLOR[e.state] || '#3E9B4F';
-            if (e.state === 'up') { color = e.inter_site ? '#2F86C8' : (e.oob || e.external || e.l3 ? '#8796AD' : '#3E9B4F'); }
+            if (e.state === 'up') { color = e.oob || e.external || e.l3 ? '#8796AD' : '#3E9B4F'; }
             var m = (e.members || [])[0] || {};
             var label = el.data('label') || '';
             var ports = e.count > 1 ? '' : (m.local_port ? m.local_port + ' ↔ ' + m.remote_port : '');
+            if (m.xcvr && e.count === 1) { ports += (ports ? '\n' : '') + m.xcvr; }
             return { id: el.id(), source: el.source().id(), target: el.target().id(), label: label, ports: ports, color: color,
                 dashed: dashed, dotted: !!e.oob, width: Math.max(1, Math.min(4, (el.data('w') || 2) * 0.75)), state: e.state };
         });
@@ -115,7 +116,7 @@
                 if (!cid[e.source] || !cid[e.target]) { return; }
                 var style = 'endArrow=none;html=1;rounded=0;strokeColor=' + e.color + ';strokeWidth=' + f(e.width) + ';fontSize=10;fontFamily=Courier New;labelBackgroundColor=#FFFFFF;' +
                     (e.dashed ? 'dashed=1;' + (e.dotted ? 'dashPattern=1 4;' : '') : '');
-                var val = xml([xml(e.label), xml(e.ports)].filter(Boolean).join('<br>'));
+                var val = xml([e.label].concat(String(e.ports || '').split('\n')).filter(Boolean).map(xml).join('<br>'));
                 cells.push('<mxCell id="e' + i + '" value="' + val + '" style="' + style + '" edge="1" parent="1" source="' + cid[e.source] + '" target="' + cid[e.target] + '">' +
                     '<mxGeometry relative="1" as="geometry"/></mxCell>');
             });
