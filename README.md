@@ -97,8 +97,9 @@ sudo -u pharus ./lnms plugin:remove demirozmustafa/pharus-topology
 
 ### Sürüm yayınlama
 
-1. `VERSION` dosyasını güncelleyin (ör. `1.1.0`); MasterPharus kurulu sürümü buradan okur.
-2. `git tag v1.1.0 && git push --tags`. Packagist GitHub bağlantısıyla yeni etiketi kendisi alır.
+Otomatik: `VERSION` dosyasını değiştirip main'e push etmek yeterli. `.github/workflows/surum.yml`
+etiketi (`v<sürüm>`) ve GitHub release'ini açar; Packagist GitHub bağlantısıyla yeni etiketi kendisi alır.
+İş kendi sunucumuzdaki self-hosted çalıştırıcıda koşar; bu depoya bağlı bir çalıştırıcı yoksa iş "Queued" bekler.
 
 ## Üst menüye "Topoloji" ve "NOC" eklemek (isteğe bağlı)
 

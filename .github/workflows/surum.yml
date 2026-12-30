@@ -1,0 +1,60 @@
+# VERSION dosyasındaki sürüm için etiket ve GitHub release'i otomatik açar.
+# main'e her push'ta koşar; etiket zaten varsa hiçbir şey yapmaz.
+# Kendi sunucumuzdaki (self-hosted) çalıştırıcıda koşar, GitHub dakikası harcamaz.
+# Yeni sürüm çıkarmak için: VERSION dosyasını değiştir, main'e push et.
+name: surum
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: surum
+  cancel-in-progress: false
+
+jobs:
+  etiket:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Etiket ve release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          if ! printf '%s' "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "VERSION geçersiz: '$VER'"; exit 1
+          fi
+          TAG="v$VER"
+          git fetch --tags --force
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG zaten var, yapılacak bir şey yok."; exit 0
+          fi
+          ONCEKI="$(git tag -l 'v*' --sort=-v:refname | head -n1 || true)"
+          if [ -n "$ONCEKI" ]; then ARALIK="$ONCEKI..HEAD"; else ARALIK="HEAD"; fi
+          NOTLAR="$(git log --no-merges --pretty='- %s' "$ARALIK" | head -n 50)"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+
+          python3 - "$TAG" "$NOTLAR" > /tmp/surum-govde.json <<'PY'
+          import json, sys
+          print(json.dumps({"tag_name": sys.argv[1], "name": sys.argv[1], "body": sys.argv[2], "make_latest": "true"}))
+          PY
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/releases" \
+            --data @/tmp/surum-govde.json >/dev/null
+          echo "$TAG etiketi ve release'i oluşturuldu."
