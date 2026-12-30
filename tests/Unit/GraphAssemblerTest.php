@@ -120,9 +120,15 @@ final class GraphAssemblerTest extends TestCase
             $this->device(2, 'adc', 'X', ['os' => 'fortiadc', 'type' => 'appliance']),
             $this->device(3, 'nas', 'X', ['os' => 'ontap', 'type' => 'storage']),
             $this->device(4, 'srv', 'X', ['os' => 'linux', 'type' => 'server']),
+            // FC/SAN switch'ler depolama sanılıyordu (saha bildirimi 2026-12-31)
+            $this->device(5, 'san-sw01', 'X', ['os' => 'fabos', 'type' => 'network', 'hardware' => 'Brocade 6510']),
+            $this->device(6, 'san-sw02', 'X', ['os' => 'fabos', 'type' => 'storage', 'hardware' => 'Brocade G620']),
+            $this->device(7, 'vdx', 'X', ['os' => 'nos', 'type' => 'network', 'hardware' => 'VDX6740']),
+            $this->device(8, 'fc-eski', 'X', ['os' => 'generic', 'type' => 'storage', 'hardware' => 'Brocade 300']),
+            $this->device(9, 'icx', 'X', ['os' => 'ironware', 'type' => 'network', 'hardware' => 'Brocade ICX7450']),
         ];
         $g = (new GraphAssembler(new Config()))->assemble($devices, [], [], [], []);
-        $this->assertSame(['hypervisor', 'lb', 'storage', 'server'], array_column($g['nodes'], 'kind'));
+        $this->assertSame(['hypervisor', 'lb', 'storage', 'server', 'switch', 'switch', 'switch', 'switch', 'switch'], array_column($g['nodes'], 'kind'));
     }
 
     public function testExternalNeighboursAndIgnoredPhones(): void

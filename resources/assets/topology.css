@@ -318,3 +318,11 @@ textarea.pt-input { resize: vertical; min-height: 64px; }
 .pt-glist { display: grid; gap: 4px; }
 .pt-grow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
 .pt-grow[style*="pointer"]:hover { border-color: var(--accent); }
+
+/* Sağ tık simge menüsü */
+.pt-ctx { position: fixed; z-index: 1100; min-width: 210px; max-height: 70vh; overflow-y: auto; padding: 6px; background: var(--surface); border: 1px solid var(--line2); border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 13px; }
+.pt-ctx-h { padding: 6px 8px 8px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.pt-ctx button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.pt-ctx button:hover, .pt-ctx button:focus-visible { background: var(--surface2); outline: none; }
+.pt-ctx button.is-on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.pt-ctx-ic { display: inline-flex; flex: none; }

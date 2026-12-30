@@ -175,8 +175,11 @@
     function groupEl(list) {
         var live = groupLive(list), e0 = list[0];
         var data = { id: groupId(list), source: e0.source, target: e0.target, label: groupLabel(list, live), w: 3, style: e0.style || 'solid' };
-        var cls = 'manual mgroup bundle lbl ms-' + (e0.style || 'solid') + ' st-' + (live ? (live.state === 'degraded' ? 'warning' : live.state) : 'up');
+        var cls = 'manual mgroup bundle lbl ms-' + (e0.style || 'solid') + ' st-' + (live ? (live.state === 'degraded' ? 'warning st-degraded' : live.state) : 'up');
         if (live && live.speed) { var fake = { count: list.length, speed: live.speed, util: live.util, bps_fwd: live.fwd, bps_rev: live.rev, state: live.state, oob: false, l3: false }; Object.assign(data, PT.flowData(fake)); data.w = PT.edgeWidth(fake); }
+        // Trafik akışı: tek linkteki kuralla aynı; üyelerden biri down (degraded) olsa da kalan trafik akar
+        var media = e0.media;
+        if (S.flow && live && live.state !== 'down' && live.util != null && (live.fwd + live.rev) > 0 && media !== 'virtual' && media !== 'wireless') { cls += ' flow'; }
         return { group: 'edges', data: data, classes: cls };
     }
     function manualEls(ids) {
@@ -210,7 +213,10 @@
                 var el = c.getElementById(fresh.data.id);
                 if (!el.length) { return; }
                 el.data(fresh.data);
+                var hadFlow = el.hasClass('flow');
                 el.classes(fresh.classes + (el.hasClass('hover') ? ' hover' : ''));
+                // Akış kalktıysa animasyonun bıraktığı degrade boyamayı temizle
+                if (hadFlow && !el.hasClass('flow')) { el.removeStyle('line-fill line-gradient-stop-colors line-gradient-stop-positions'); }
             });
         });
         var sel = c.$('edge:selected');
@@ -263,6 +269,9 @@
             { selector: 'edge.mgroup', style: { 'line-color': t.canvas, 'width': 2, 'underlay-color': t.link, 'underlay-opacity': 1, 'underlay-padding': 2.5, 'label': 'data(label)' } },
             { selector: 'edge.mgroup.st-warning', style: { 'underlay-color': t.warn } },
             { selector: 'edge.mgroup.st-critical, edge.mgroup.st-down', style: { 'underlay-color': t.crit } },
+            { selector: 'edge.mgroup.flow', style: { 'underlay-color': 'data(fc)' } },
+            // Bir üyesi down grup: kalan trafik akar ama dış kenar uyarı renginde kalır
+            { selector: 'edge.mgroup.flow.st-degraded', style: { 'underlay-color': t.warn } },
             { selector: 'edge.mgroup:selected', style: { 'underlay-color': C.accent } }
         ];
     }

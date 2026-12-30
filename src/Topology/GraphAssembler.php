@@ -786,7 +786,12 @@ final class GraphAssembler
         if ($type === 'wireless' || preg_match('~(^|[^a-z])(ap|unifi|aironet|aruba-?instant|cambium)~', $os . ' ' . $hw)) {
             return 'ap';
         }
-        if ($type === 'storage' || preg_match('~(netapp|ontap|dell-?emc|powerstore|unity|3par|primera|nimble|purestorage|synology|qnap|brocade|fabricos|truenas|freenas|ceph|msa|eternus)~', $os . ' ' . $hw)) {
+        // Brocade FabricOS/NOS (FC/SAN ve VDX switch'leri): depolama ağında ama cihaz switch.
+        // Donanım adı yalnız LibreNMS onu "storage" saydığında dikkate alınır (ICX/Vyatta'yı yakalamasın).
+        if (in_array($os, ['fabos', 'nos'], true) || ($type === 'storage' && preg_match('~(brocade|fabricos)~', $hw))) {
+            return in_array($layer, ['Core', 'Edge', 'Distribution'], true) ? 'l3switch' : 'switch';
+        }
+        if ($type === 'storage' || preg_match('~(netapp|ontap|dell-?emc|powerstore|unity|3par|primera|nimble|purestorage|synology|qnap|truenas|freenas|ceph|msa|eternus)~', $os . ' ' . $hw)) {
             return 'storage';
         }
         if (preg_match('~(vmware|esxi|vcenter|proxmox|pve|xenserver|xcp|hyperv|hyper-v|nutanix|ahv)~', $os) || preg_match('~(esxi|vmware esx)~', $hw)) {

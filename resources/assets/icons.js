@@ -181,6 +181,18 @@
         ap: '<path d="M8.6 13.4a4.8 4.8 0 0 1 6.8 0M5.6 10.4a9 9 0 0 1 12.8 0M2.8 7.5a13 13 0 0 1 18.4 0" ' + GL + '/><circle cx="12" cy="17.2" r="1.8" fill="#fff"/>',
         generic: '<rect x="5" y="5" width="14" height="14" rx="3" ' + GL + '/><circle cx="12" cy="12" r="2.2" fill="#fff"/>'
     };
+    var CLOUD_GLYPH = '<path d="M7.2 18h9.6a4.1 4.1 0 0 0 .7-8.15A5.6 5.6 0 0 0 7 9.6 4.2 4.2 0 0 0 7.2 18z" ' + GL + '/>';
+    var BADGE_BG = { cloud: '#78909C' };
+    // Kart görünümündeki küçük rozet: renkli kare + beyaz çizgi simge (24 birim)
+    function badgeBody(kind, size) {
+        kind = FLAT[kind] ? kind : 'generic';
+        var s = (size || 24) / 24, g = kind === 'cloud' ? CLOUD_GLYPH : GLYPH[kind];
+        return '<g transform="scale(' + s + ')"><rect width="24" height="24" rx="6" fill="' + (BADGE_BG[kind] || FLAT[kind]) + '"/>' +
+            '<g transform="translate(3 3) scale(.75)">' + g + '</g></g>';
+    }
+    function badge(kind, size) {
+        return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + (size || 24) + ' ' + (size || 24) + '" width="' + (size || 24) + '" height="' + (size || 24) + '" aria-hidden="true">' + badgeBody(kind, size) + '</svg>';
+    }
     function flat(kind, status, size) {
         kind = FLAT[kind] ? kind : 'generic';
         var ext = status === 'external', body;
@@ -240,7 +252,7 @@
     }
 
     window.PharusIcons = {
-        svg: svg, uri: uri, labels: LABELS, kinds: Object.keys(DRAW), colors: FLAT,
+        svg: svg, uri: uri, badge: badge, badgeBody: badgeBody, labels: LABELS, kinds: Object.keys(DRAW), colors: FLAT,
         setStyle: function (s) { STYLE = s === 'iso' ? 'iso' : 'flat'; }, style: function () { return STYLE; }
     };
 })();

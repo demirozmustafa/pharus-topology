@@ -383,8 +383,11 @@ class TopologyController extends Controller
         static $v = null;
 
         if ($v === null) {
-            $stamp = '';
-            foreach (array_keys(self::ASSETS) as $file) { // tarayıcı önbelleği her güncellemede yenilensin
+            // Tarayıcı önbelleği her güncellemede yenilensin: sürüm + dosya tarihi + boyutu.
+            // Yalnız tarih yetmedi (2026-12-31 sahada 1.2.0 sonrası eski JS önbellekten geldi).
+            $stamp = trim((string) @file_get_contents(dirname(__DIR__, 2) . '/VERSION'));
+            foreach (array_keys(self::ASSETS) as $file) {
+                $stamp .= '|' . @filesize(dirname(__DIR__, 2) . '/resources/assets/' . $file);
                 $stamp .= $file . @filemtime(dirname(__DIR__, 2) . '/resources/assets/' . $file);
             }
             $v = substr(md5($stamp), 0, 8);
