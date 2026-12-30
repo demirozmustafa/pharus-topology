@@ -199,12 +199,22 @@ final class MapStore
             if (! preg_match('/^m:[A-Za-z0-9_-]{1,40}$/', $id) || $s === $t || ! in_array($ids[$s] ?? '', ['device', 'shape'], true) || ! in_array($ids[$t] ?? '', ['device', 'shape'], true)) {
                 continue;
             }
-            $edges[] = [
+            $edge = [
                 'id' => $id, 'source' => $s, 'target' => $t,
                 'label' => $str($e['label'] ?? '', 120),
-                'media' => in_array($e['media'] ?? '', self::MEDIA, true) ? $e['media'] : '',
+                'media' => in_array($e['media'] ?? '', self::MEDIA, true) ? (string) ($e['media'] ?? '') : '',
                 'style' => in_array($e['style'] ?? '', ['solid', 'dashed', 'dotted'], true) ? $e['style'] : 'solid',
             ];
+            // Gerçek port bağlantısı: link trafiği bu portlardan okunur. Port yalnız Pharus
+            // cihazı ucunda anlamlıdır; ad, port silinirse ekranda göstermek için saklanır.
+            foreach (['s' => $s, 't' => $t] as $uc => $dugum) {
+                $pid = (int) ($e[$uc . 'port'] ?? 0);
+                if ($pid > 0 && $ids[$dugum] === 'device' && str_starts_with($dugum, 'd')) {
+                    $edge[$uc . 'port'] = $pid;
+                    $edge[$uc . 'pname'] = $str($e[$uc . 'pname'] ?? '', 64);
+                }
+            }
+            $edges[] = $edge;
         }
 
         return ['nodes' => $nodes, 'edges' => $edges, 'auto_links' => (bool) ($doc['auto_links'] ?? true)];

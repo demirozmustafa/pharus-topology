@@ -17,7 +17,8 @@
 
     var E = {
         doc: null, editing: false, dirty: false, tool: 'select', undo: [], redo: [], snap: true, seed: null,
-        palTab: 'devices', devQuery: '', armed: null, linkDrag: null, carry: null, rz: null, before: null, addN: 0
+        palTab: 'devices', devQuery: '', armed: null, linkDrag: null, carry: null, rz: null, before: null, addN: 0,
+        ports: {}, portLists: {}, thr: { warning: 70, critical: 90 }
     };
     function load(k, d) { try { var v = localStorage.getItem('pt-ed-' + k); return v === null ? d : v === '1'; } catch (e) { return d; } }
     function store(k, v) { try { localStorage.setItem('pt-ed-' + k, v ? '1' : '0'); } catch (e) { /* depolama kapalı */ } }
@@ -87,10 +88,85 @@
         return { group: 'edges', data: Object.assign({ id: e.id, source: e.source, target: e.target, label: PT.edgeLabel(e), w: PT.edgeWidth(e) }, PT.flowData(e)),
             classes: PT.edgeClasses(e).replace(/\bsamerow\b/, '') + ' auto' };
     }
-    function manualEdgeLabel(e) { return [e.label, MEDIA_SHORT[e.media]].filter(Boolean).join(' · '); }
+    // ---------- gerçek port bağlantısı ----------
+    // Elle çizilen linkin bir ya da iki ucuna Pharus'taki gerçek port bağlanır; link
+    // trafiği, doluluğu ve durumu o portlardan okunur (kaynak portun çıkışı kaynaktan
+    // hedefe akar). Yalnız hedef ucunda port varsa yönler onun giriş/çıkışından çevrilir.
+    function portName(id, fallback) { var p = E.ports[id]; return p ? p.name : (fallback || ''); }
+    function hizKisa(bps) {
+        if (!bps) { return ''; }
+        if (bps >= 1e9) { return (Math.round(bps / 1e8) / 10).toString().replace(/\.0$/, '') + 'G'; }
+        if (bps >= 1e6) { return Math.round(bps / 1e6) + 'M'; }
+        return Math.round(bps / 1e3) + 'K';
+    }
+    function linkLive(e) {
+        var a = e.sport ? E.ports[e.sport] : null, b = e.tport ? E.ports[e.tport] : null;
+        if (!a && !b) { return null; }
+        var fwd = a ? a.out : b.in, rev = a ? a.in : b.out;
+        var speed = a && b ? (Math.min(a.speed || b.speed, b.speed || a.speed) || 0) : (a || b).speed || 0;
+        var util = speed ? Math.round(Math.max(fwd, rev) / speed * 1000) / 10 : null;
+        var state = (a && (!a.up || !a.admin)) || (b && (!b.up || !b.admin)) ? 'down'
+            : util != null && util >= E.thr.critical ? 'critical' : util != null && util >= E.thr.warning ? 'warning' : 'up';
+        return { fwd: fwd, rev: rev, util: util, speed: speed, state: state, a: a, b: b };
+    }
+    function manualEdgeLabel(e, live) {
+        var ports = [e.sport ? portName(e.sport, e.spname) : '', e.tport ? portName(e.tport, e.tpname) : ''];
+        var portTxt = ports[0] && ports[1] ? ports[0] + ' ↔ ' + ports[1] : (ports[0] || ports[1]);
+        var parts = [e.label || portTxt];
+        var hiz = live && live.speed ? hizKisa(live.speed) : '';
+        parts.push([MEDIA_SHORT[e.media], hiz].filter(Boolean).join(' '));
+        if (live && live.state === 'down') { parts.push('DOWN'); } else if (live && live.util != null) { parts.push('%' + live.util); }
+        return parts.filter(Boolean).join(' · ');
+    }
     function manualEdgeEl(e) {
-        return { group: 'edges', data: { id: e.id, source: e.source, target: e.target, label: manualEdgeLabel(e), w: 2, media: e.media, style: e.style || 'solid' },
-            classes: 'manual st-up' + (e.media ? ' m-' + e.media : '') + ' ms-' + (e.style || 'solid') };
+        var live = linkLive(e);
+        var data = { id: e.id, source: e.source, target: e.target, label: manualEdgeLabel(e, live), w: 2, media: e.media, style: e.style || 'solid' };
+        var cls = 'manual' + (e.media ? ' m-' + e.media : '') + ' ms-' + (e.style || 'solid');
+        if (live) {
+            var fake = { count: 1, speed: live.speed, util: live.util, bps_fwd: live.fwd, bps_rev: live.rev, state: live.state, media: e.media, oob: false, l3: false };
+            data.w = PT.edgeWidth(fake);
+            Object.assign(data, PT.flowData(fake));
+            cls += ' st-' + live.state + ' lbl' + (S.flow && live.state !== 'down' && live.util != null && (live.fwd + live.rev) > 0 && e.media !== 'virtual' && e.media !== 'wireless' ? ' flow' : '');
+        } else {
+            cls += ' st-up';
+        }
+        return { group: 'edges', data: data, classes: cls };
+    }
+    function edgePortIds() {
+        var ids = [];
+        E.doc.edges.forEach(function (e) { if (e.sport) { ids.push(e.sport); } if (e.tport) { ids.push(e.tport); } });
+        return ids;
+    }
+    // Seçili portların anlık durumunu çek ve haritadaki elle çizilmiş linkleri güncelle
+    function loadPortStats() {
+        var ids = edgePortIds();
+        if (!ids.length || !cfg.portStatsUrl) { return Promise.resolve(); }
+        return PT.api('GET', cfg.portStatsUrl + '?ids=' + ids.join(',')).then(function (r) {
+            E.ports = r.ports || {};
+            if (r.thresholds) { E.thr = r.thresholds; }
+            updateManualEdges();
+        }).catch(function () { /* bir sonraki yenilemede tekrar denenir */ });
+    }
+    function updateManualEdges() {
+        var c = cy();
+        if (!c) { return; }
+        E.doc.edges.forEach(function (e) {
+            var el = c.getElementById(e.id);
+            if (!el.length) { return; }
+            var fresh = manualEdgeEl(e);
+            el.data(fresh.data);
+            el.classes(fresh.classes + (el.hasClass('hover') ? ' hover' : ''));
+        });
+        var sel = c.$('edge:selected');
+        if (sel.length === 1 && docEdge(sel.id())) { liveBox(docEdge(sel.id())); }
+    }
+    function devicePorts(devId) {
+        var num = String(devId).replace(/^d/, '');
+        if (E.portLists[devId]) { return Promise.resolve(E.portLists[devId]); }
+        return PT.api('GET', cfg.portsUrl + '/' + encodeURIComponent(num) + '/ports').then(function (r) {
+            E.portLists[devId] = r.ports || [];
+            return E.portLists[devId];
+        });
     }
     function elements() {
         var els = E.doc.nodes.map(nodeEl), ids = {};
@@ -149,6 +225,7 @@
         sel.forEach(function (id) { c.getElementById(id).select(); });
         bind(c);
         PT.startFlow();
+        loadPortStats();
         setTool(E.editing ? E.tool : 'select', true);
         toolbar(); palette(); panel(); emptyHint(); updateHandle();
     }
@@ -172,6 +249,7 @@
             el.data(fresh.data);
             el.classes(fresh.classes);
         });
+        loadPortStats();
         if (!E.editing) { panel(); }
         if (E.editing && E.palTab === 'devices') { devList(); }
     }
@@ -250,6 +328,9 @@
         cy().$(':selected').unselect();
         cy().getElementById(e.id).select();
         panel();
+        if (/^d\d/.test(a) || /^d\d/.test(b)) {
+            setTimeout(function () { var f = document.querySelector('#pt-panel [data-port]'); if (f) { f.focus(); } }, 60);
+        }
     }
     // Bir grubun bütün cihazlarını katman sırasıyla, çevresine bölge çizerek ekle
     function addGroup(gid, pos) {
@@ -861,11 +942,42 @@
             };
         }
     }
+    function isDevice(id) { return /^d\d+$/.test(id) && docNode(id) && docNode(id).type === 'device'; }
+    function portField(e, uc, nodeId, nodeName) {
+        if (!isDevice(nodeId)) {
+            return field(nodeName + ' portu', '<div class="pt-muted" style="font-size:12px">Elle eklenen şekil — Pharus\'ta izlenmiyor. Trafik diğer uçtaki porttan okunur.</div>');
+        }
+        var cur = e[uc + 'port'] || '';
+        return field(nodeName + ' portu', '<input type="search" class="pt-input pt-input-sm" data-portq="' + uc + '" placeholder="Port ara (ad, açıklama)…" autocomplete="off" style="margin-bottom:4px">' +
+            '<select class="pt-select" data-port="' + uc + '" data-node="' + esc(nodeId) + '"><option value="">' + (cur ? esc(portName(cur, e[uc + 'pname'])) : 'Yükleniyor…') + '</option></select>');
+    }
+    function liveHtml(e) {
+        var l = linkLive(e);
+        if (!l) {
+            return e.sport || e.tport ? '<div class="pt-alert is-info">Port verisi bekleniyor…</div>'
+                : '<div class="pt-alert is-info">Bu linke port bağlanmadı; trafik gösterilmez. Uçlardan birine Pharus portu seçin.</div>';
+        }
+        var a = cy().getElementById(e.source), b = cy().getElementById(e.target);
+        var nm = function (x) { return x.data('name') || String(x.data('label') || '').split('\n')[0]; };
+        var st = { up: 'Up', warning: 'Yüksek doluluk', critical: 'Kritik doluluk', down: 'Down' }[l.state];
+        var bar = function (v) { var u = l.speed ? Math.min(100, v / l.speed * 100) : 0; return '<div class="pt-bar"><i style="width:' + Math.max(1, u) + '%;background:' + PT.heat(u) + '"></i></div>'; };
+        return '<h3>Canlı trafik</h3><div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><span class="pt-badge-s st-' + l.state + '">' + st + '</span>' +
+            '<span class="pt-muted">' + (l.speed ? hizKisa(l.speed) + ' · ' : '') + (l.util != null ? '%' + l.util + ' doluluk' : 'hız bilinmiyor') + '</span></div>' +
+            '<div class="pt-mono">' + esc(nm(a)) + ' → ' + esc(nm(b)) + ': <b>' + esc(PT.bps(l.fwd)) + '</b></div>' + bar(l.fwd) +
+            '<div class="pt-mono" style="margin-top:8px">' + esc(nm(b)) + ' → ' + esc(nm(a)) + ': <b>' + esc(PT.bps(l.rev)) + '</b></div>' + bar(l.rev) +
+            '<div class="pt-actions">' + (l.a ? '<a class="pt-btn pt-btn-sm" href="' + esc(l.a.url) + '" target="_blank" rel="noopener">' + esc(l.a.name) + ' grafiği</a>' : '') +
+            (l.b ? '<a class="pt-btn pt-btn-sm" href="' + esc(l.b.url) + '" target="_blank" rel="noopener">' + esc(l.b.name) + ' grafiği</a>' : '') + '</div>';
+    }
+    function liveBox(e) { var box = document.getElementById('pt-live'); if (box) { box.innerHTML = liveHtml(e); } }
     function edgeForm(e, el) {
         var a = el.source(), b = el.target();
         var nm = function (x) { return x.data('name') || String(x.data('label') || '').split('\n')[0]; };
+        var lldp = isDevice(e.source) && isDevice(e.target) && S.data.edges.some(function (x) { return (x.source === e.source && x.target === e.target) || (x.source === e.target && x.target === e.source); });
         return '<h2>' + esc(nm(a)) + ' ↔ ' + esc(nm(b)) + '</h2><div class="pt-muted" style="margin-top:2px">Elle çizilen link</div>' +
-            (E.editing ? field('Etiket', '<input class="pt-input" data-f="label" value="' + esc(e.label || '') + '" placeholder="ör. Gi1/0/1 ↔ port1, 10G, IPsec">') +
+            (lldp ? '<div class="pt-alert is-info">Bu iki cihaz arasında LLDP/CDP linki zaten var ve otomatik çiziliyor.</div>' : '') +
+            '<div id="pt-live">' + liveHtml(e) + '</div>' +
+            (E.editing ? '<h3>Bağlantı</h3>' + portField(e, 's', e.source, nm(a)) + portField(e, 't', e.target, nm(b)) +
+                field('Etiket', '<input class="pt-input" data-f="label" value="' + esc(e.label || '') + '" placeholder="boş bırakılırsa port adları yazılır">') +
                 field('Kablo / bağlantı tipi', '<select class="pt-select" data-f="media">' + MEDIA.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (e.media || '') ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>') +
                 field('Çizgi', '<div class="pt-seg">' + STYLES.map(function (s) { return '<button type="button" data-style="' + s[0] + '" class="' + ((e.style || 'solid') === s[0] ? 'is-on' : '') + '">' + s[1] + '</button>'; }).join('') + '</div>') +
                 '<div class="pt-actions"><button type="button" class="pt-btn" data-x="swap">Yönü çevir</button><button type="button" class="pt-btn pt-btn-danger" data-x="del">Linki sil</button></div>'
@@ -885,7 +997,40 @@
         });
         var del = p.querySelector('[data-x="del"]'); if (del) { del.onclick = removeSelected; }
         var sw = p.querySelector('[data-x="swap"]');
-        if (sw) { sw.onclick = function () { var prev = snapshot(); var t = e.source; e.source = e.target; e.target = t; changed(prev); rebuild(); }; }
+        if (sw) {
+            sw.onclick = function () {
+                var prev = snapshot();
+                var t = e.source; e.source = e.target; e.target = t;
+                var sp = e.sport, sn = e.spname; e.sport = e.tport; e.spname = e.tpname; e.tport = sp; e.tpname = sn;
+                ['sport', 'tport', 'spname', 'tpname'].forEach(function (k) { if (!e[k]) { delete e[k]; } });
+                changed(prev); rebuild();
+            };
+        }
+        p.querySelectorAll('select[data-port]').forEach(function (sel) {
+            var uc = sel.getAttribute('data-port'), node = sel.getAttribute('data-node');
+            var q = p.querySelector('[data-portq="' + uc + '"]');
+            var doldur = function (list) {
+                var f = (q && q.value || '').toLocaleLowerCase('tr'), cur = String(e[uc + 'port'] || '');
+                var rows = list.filter(function (x) { return !f || (x.name + ' ' + x.alias).toLocaleLowerCase('tr').indexOf(f) >= 0 || String(x.id) === cur; });
+                sel.innerHTML = '<option value="">— port seçilmedi —</option>' + rows.map(function (x) {
+                    var t = x.name + (x.speed ? ' · ' + hizKisa(x.speed) : '') + (x.up ? '' : ' · down') + (x.alias ? ' — ' + x.alias : '');
+                    return '<option value="' + x.id + '"' + (String(x.id) === cur ? ' selected' : '') + '>' + esc(t) + '</option>';
+                }).join('');
+            };
+            devicePorts(node).then(doldur).catch(function () { sel.innerHTML = '<option value="">Port listesi alınamadı</option>'; });
+            if (q) { q.addEventListener('input', function () { if (E.portLists[node]) { doldur(E.portLists[node]); } }); }
+            sel.addEventListener('change', function () {
+                var prev = snapshot(), v = parseInt(sel.value, 10) || 0;
+                if (v) {
+                    e[uc + 'port'] = v;
+                    var pp = (E.portLists[node] || []).filter(function (x) { return x.id === v; })[0];
+                    e[uc + 'pname'] = pp ? pp.name : '';
+                } else { delete e[uc + 'port']; delete e[uc + 'pname']; }
+                changed(prev);
+                loadPortStats().then(function () { var fresh = manualEdgeEl(e); el.data(fresh.data); el.classes(fresh.classes); liveBox(e); });
+                var fresh = manualEdgeEl(e); el.data(fresh.data); el.classes(fresh.classes);
+            });
+        });
     }
     function bindLive(p) {
         p.querySelectorAll('[data-go]').forEach(function (el) {

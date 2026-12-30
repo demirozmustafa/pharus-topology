@@ -9,6 +9,8 @@ Route::middleware(['web', 'auth'])->prefix('plugin/topology')->name('pharus-topo
     Route::get('data', [TopologyController::class, 'data'])->name('data');
     Route::get('noc/data', [TopologyController::class, 'nocData'])->name('noc.data');
     Route::get('device/{device}/neighbors', [TopologyController::class, 'neighbors'])->whereNumber('device')->name('neighbors');
+    Route::get('device/{device}/ports', [TopologyController::class, 'devicePorts'])->whereNumber('device')->name('device.ports');
+    Route::get('ports/stats', [TopologyController::class, 'portStats'])->name('ports.stats');
     Route::post('layout', [TopologyController::class, 'saveLayout'])->name('layout.save');
     Route::post('layout/reset', [TopologyController::class, 'resetLayout'])->name('layout.reset');
     Route::get('maps/{id}', [TopologyController::class, 'showMap'])->where('id', '[a-f0-9]{1,20}')->name('maps.show');

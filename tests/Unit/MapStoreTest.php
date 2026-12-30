@@ -60,4 +60,29 @@ final class MapStoreTest extends TestCase
         array_map('unlink', glob($dir . '/*'));
         rmdir($dir);
     }
+
+    public function testDrawnLinkKeepsRealPortsOnlyOnDeviceEnds(): void
+    {
+        $doc = MapStore::cleanDoc([
+            'nodes' => [
+                ['id' => 'd1', 'type' => 'device', 'x' => 0, 'y' => 0],
+                ['id' => 'd2', 'type' => 'device', 'x' => 9, 'y' => 0],
+                ['id' => 'n:isp', 'type' => 'shape', 'kind' => 'cloud', 'x' => 5, 'y' => 5],
+            ],
+            'edges' => [
+                ['id' => 'm:a', 'source' => 'd1', 'target' => 'd2', 'sport' => '501', 'spname' => 'Gi1/0/1', 'tport' => 777, 'tpname' => str_repeat('p', 300)],
+                ['id' => 'm:b', 'source' => 'd1', 'target' => 'n:isp', 'sport' => 12, 'tport' => 99, 'tpname' => 'bogus'],
+                ['id' => 'm:c', 'source' => 'd2', 'target' => 'd1', 'sport' => -4, 'tport' => 'abc'],
+            ],
+        ]);
+        [$a, $b, $c] = $doc['edges'];
+        $this->assertSame(501, $a['sport']);
+        $this->assertSame('Gi1/0/1', $a['spname']);
+        $this->assertSame(777, $a['tport']);
+        $this->assertSame(64, mb_strlen($a['tpname']), 'port adı kısaltılır');
+        $this->assertSame(12, $b['sport']);
+        $this->assertArrayNotHasKey('tport', $b, 'şekil ucunda port olmaz');
+        $this->assertArrayNotHasKey('sport', $c, 'geçersiz port id atılır');
+        $this->assertArrayNotHasKey('tport', $c);
+    }
 }

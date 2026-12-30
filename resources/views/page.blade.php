@@ -167,6 +167,8 @@
     'canEdit' => $canEdit,
     'canMap' => $canMap,
     'mapsUrl' => url('plugin/topology/maps'),
+    'portsUrl' => url('plugin/topology/device'),
+    'portStatsUrl' => route('pharus-topology.ports.stats'),
     'maps' => $maps,
     'mapId' => $mapId,
     'user' => auth()->user()->username ?? '',

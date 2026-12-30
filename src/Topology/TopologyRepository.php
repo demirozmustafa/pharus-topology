@@ -284,4 +284,75 @@ final class TopologyRepository
 
         return url('device/' . $id . ($tab ? '/' . $tab : ''));
     }
+
+    /**
+     * Elle çizilen link için port seçici: cihazın bütün portları (silinmişler hariç).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function devicePorts(User $user, int $deviceId): array
+    {
+        if (! Device::hasAccess($user)->where('devices.device_id', $deviceId)->exists()) {
+            return [];
+        }
+
+        return Port::where('device_id', $deviceId)
+            ->where('deleted', 0)
+            ->orderBy('ifIndex')
+            ->get(['port_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifOperStatus', 'ifAdminStatus', 'ifType'])
+            ->map(fn ($p) => [
+                'id' => (int) $p->port_id,
+                'name' => (string) ($p->ifName ?: $p->ifDescr),
+                'alias' => (string) $p->ifAlias === (string) $p->ifName ? '' : (string) $p->ifAlias,
+                'speed' => (int) $p->ifSpeed,
+                'up' => self::durum($p->ifOperStatus) === 'up',
+                'admin' => self::durum($p->ifAdminStatus) !== 'down',
+                'type' => (string) $p->ifType,
+            ])->values()->all();
+    }
+
+    /**
+     * Elle çizilen linklerin canlı durumu: seçilen portların anlık trafiği ve durumu.
+     * Yalnızca kullanıcının erişebildiği cihazların portları döner.
+     *
+     * @param  list<int>  $portIds
+     * @return array<int, array<string, mixed>>  port_id => durum
+     */
+    public function portStats(User $user, array $portIds): array
+    {
+        $portIds = array_values(array_unique(array_filter(array_map('intval', $portIds))));
+        if (! $portIds) {
+            return [];
+        }
+        $devices = Device::hasAccess($user)->pluck('devices.device_id')->all();
+        $out = [];
+        foreach (Port::whereIn('port_id', array_slice($portIds, 0, 2000))->whereIn('device_id', $devices)
+            ->get(['port_id', 'device_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifOperStatus', 'ifAdminStatus', 'ifInOctets_rate', 'ifOutOctets_rate', 'deleted']) as $p) {
+            $out[(int) $p->port_id] = [
+                'device_id' => (int) $p->device_id,
+                'name' => (string) ($p->ifName ?: $p->ifDescr),
+                'alias' => (string) $p->ifAlias,
+                'speed' => (int) $p->ifSpeed,
+                'up' => self::durum($p->ifOperStatus) === 'up' && ! $p->deleted,
+                'admin' => self::durum($p->ifAdminStatus) !== 'down',
+                'in' => (int) round(((float) $p->ifInOctets_rate) * 8),
+                'out' => (int) round(((float) $p->ifOutOctets_rate) * 8),
+                'url' => NocRepository::portUrl((int) $p->device_id, (int) $p->port_id),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** LibreNMS 26'da port durumu enum, eski sürümlerde düz metin: ikisini de metne çevir. */
+    public static function durum(mixed $v): string
+    {
+        if ($v instanceof \BackedEnum) {
+            $v = $v->value;
+        } elseif ($v instanceof \UnitEnum) {
+            $v = $v->name;
+        }
+
+        return strtolower((string) $v);
+    }
 }

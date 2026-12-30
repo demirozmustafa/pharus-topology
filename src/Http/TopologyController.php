@@ -93,6 +93,23 @@ class TopologyController extends Controller
             ->header('Cache-Control', 'no-store');
     }
 
+    /** Elle çizilen link için: cihazın port listesi. */
+    public function devicePorts(Request $request, int $device): JsonResponse
+    {
+        return response()->json(['ports' => $this->repository()->devicePorts($request->user(), $device)])
+            ->header('Cache-Control', 'no-store');
+    }
+
+    /** Elle çizilen linklerin canlı trafiği: ?ids=1,2,3 */
+    public function portStats(Request $request): JsonResponse
+    {
+        $ids = array_slice(array_filter(array_map('intval', explode(',', (string) $request->query('ids', '')))), 0, 2000);
+
+        return response()->json(['ports' => $this->repository()->portStats($request->user(), $ids), 'thresholds' => [
+            'warning' => $this->config()->utilWarn(), 'critical' => $this->config()->utilCrit(),
+        ]])->header('Cache-Control', 'no-store');
+    }
+
     public function nocData(Request $request): JsonResponse
     {
         $repo = $this->repository();

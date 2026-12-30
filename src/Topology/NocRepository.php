@@ -183,7 +183,7 @@ final class NocRepository
         return array_slice($ev, 0, 60);
     }
 
-    private static function portUrl(int $device, int $port): string
+    public static function portUrl(int $device, int $port): string
     {
         if (class_exists(\LibreNMS\Util\Url::class)) {
             return \LibreNMS\Util\Url::generate(['page' => 'device', 'device' => $device, 'tab' => 'port', 'port' => $port]);
