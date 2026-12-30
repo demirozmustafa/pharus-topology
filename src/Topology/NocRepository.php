@@ -93,13 +93,15 @@ final class NocRepository
         return DB::table('alert_log')
             ->leftJoin('alert_rules', 'alert_log.rule_id', '=', 'alert_rules.id')
             ->whereIn('alert_log.device_id', $ids)
-            ->where('alert_log.time_logged', '>=', date('Y-m-d H:i:s', $now - self::DAY))
+            ->whereRaw('alert_log.time_logged >= FROM_UNIXTIME(?)', [$now - self::DAY])
             ->whereIn('alert_log.state', [0, 1])
             ->orderByDesc('alert_log.time_logged')
             ->limit(2000)
-            ->get(['alert_log.device_id', 'alert_log.state', 'alert_log.time_logged', 'alert_rules.name', 'alert_rules.severity'])
+            ->select(['alert_log.device_id', 'alert_log.state', 'alert_log.time_logged', 'alert_rules.name', 'alert_rules.severity'])
+            ->selectRaw('UNIX_TIMESTAMP(alert_log.time_logged) as ts')
+            ->get()
             ->map(fn ($a) => [
-                'time' => (int) strtotime((string) $a->time_logged),
+                'time' => (int) $a->ts,
                 'device_id' => (int) $a->device_id,
                 'device' => $names[(int) $a->device_id] ?? ('#' . $a->device_id),
                 'rule' => (string) ($a->name ?? 'Alarm'),
@@ -185,7 +187,12 @@ final class NocRepository
 
     public static function portUrl(int $device, int $port): string
     {
-        if (class_exists(\LibreNMS\Util\Url::class)) {
+        // LibreNMS 26.x: adlı rota /device/{device}/port/{port}. Url::generate orada yok; çağrı port trafiği
+        // ucunu 500'e düşürüyordu (1.1.0).
+        if (\Illuminate\Support\Facades\Route::has('device.port')) {
+            return route('device.port', ['device' => $device, 'port' => $port]);
+        }
+        if (method_exists(\LibreNMS\Util\Url::class, 'generate')) {
             return \LibreNMS\Util\Url::generate(['page' => 'device', 'device' => $device, 'tab' => 'port', 'port' => $port]);
         }
 

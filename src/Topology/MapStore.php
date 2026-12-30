@@ -214,6 +214,9 @@ final class MapStore
                     $edge[$uc . 'pname'] = $str($e[$uc . 'pname'] ?? '', 64);
                 }
             }
+            if (! empty($e['bundle'])) {
+                $edge['bundle'] = true; // aynı iki uç arasındaki linkler tek "n× link" olarak gösterilir
+            }
             $edges[] = $edge;
         }
 

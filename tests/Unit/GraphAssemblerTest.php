@@ -370,4 +370,51 @@ final class GraphAssemblerTest extends TestCase
         $this->assertSame('2.5G', GraphAssembler::speedLabel(2_500_000_000));
         $this->assertSame('100M', GraphAssembler::speedLabel(100_000_000));
     }
+
+    public function testDownSinceFromPortLastChange(): void
+    {
+        $devices = [$this->device(1, 'sw-a', 'DC'), $this->device(2, 'sw-b', 'DC'), $this->device(3, 'sw-c', 'DC')];
+        $ports = [
+            11 => $this->port(11, 1, 'Ethernet49/1', oper: 'down') + ['changed_at' => 1_000_500],
+            21 => $this->port(21, 2, 'Ethernet49/1', oper: 'down') + ['changed_at' => 1_000_900],
+            12 => $this->port(12, 1, 'Ethernet50/1') + ['changed_at' => 900_000],
+            31 => $this->port(31, 3, 'Ethernet50/1'),
+        ];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, [$this->link(11, 1, 21, 2), $this->link(12, 1, 31, 3)], [], []);
+        $down = $this->edge($g, 'd1', 'd2');
+        $this->assertSame('down', $down['state']);
+        $this->assertSame(1_000_900, $down['down_since'], 'linki son düşüren uç');
+        $this->assertSame(1_000_900, $down['members'][0]['down_since']);
+        $up = $this->edge($g, 'd1', 'd3');
+        $this->assertNull($up['down_since'], 'up linkte süre yok');
+        $this->assertNull($up['members'][0]['down_since']);
+    }
+
+    public function testDownSinceUnknownWhenDeviceDown(): void
+    {
+        $devices = [$this->device(1, 'sw-a', 'DC'), $this->device(2, 'sw-b', 'DC', ['up' => false])];
+        $ports = [11 => $this->port(11, 1, 'Ethernet49/1', oper: 'down') + ['changed_at' => 5], 21 => $this->port(21, 2, 'Ethernet49/1')];
+        $g = (new GraphAssembler(new Config()))->assemble($devices, $ports, [$this->link(11, 1, 21, 2)], [], []);
+        $this->assertNull($this->edge($g, 'd1', 'd2')['down_since'], 'cihaz down ise port zamanı linkin düşüşünü göstermez');
+    }
+
+    public function testPortChangeTimeFromUptime(): void
+    {
+        $f = [\Arya\PharusTopology\Topology\TopologyRepository::class, 'degisimZamani'];
+        $this->assertSame(4400, $f([1000, 5000], 40_000), 'uptime 1000 sn, değişim 400. saniyede, yoklama 5000');
+        $this->assertNull($f([1000, 5000], 0), 'ifLastChange yok');
+        $this->assertNull($f([1000, 5000], 200_000), 'sayaç uptimedan büyük: cihaz yeniden başlamış');
+        $this->assertNull($f(null, 40_000), 'cihaz saati yok');
+        $this->assertNull($f([600 * 86400, 5000], 40_000), 'uptime 497 günü aştı: sysUpTime sarmış olabilir, süre uydurulmaz');
+        $this->assertSame(5000 - (42_949_671 - 400), $f([42_949_671, 5000], 40_000), 'sınırın hemen altı hâlâ hesaplanır');
+    }
+
+    public function testNocBackboneExcludesOobAndExternal(): void
+    {
+        $o = GraphAssembler::omurga([
+            ['state' => 'up'], ['state' => 'down'], ['state' => 'degraded'],
+            ['state' => 'down', 'oob' => true], ['state' => 'up', 'external' => true],
+        ]);
+        $this->assertSame(['backbone' => 3, 'backbone_down' => 1, 'backbone_degraded' => 1], $o);
+    }
 }

@@ -5,6 +5,7 @@ namespace Arya\PharusTopology\Http;
 use Arya\PharusTopology\Topology\Config;
 use Arya\PharusTopology\Topology\GraphAssembler;
 use Arya\PharusTopology\Topology\NocRepository;
+use Arya\PharusTopology\Topology\IconStore;
 use Arya\PharusTopology\Topology\LayoutStore;
 use Arya\PharusTopology\Topology\MapStore;
 use Arya\PharusTopology\Topology\TopologyRepository;
@@ -68,7 +69,7 @@ class TopologyController extends Controller
     public function data(Request $request): JsonResponse
     {
         $view = (string) $request->query('view', 'layered');
-        $graph = $this->repository()->graph($request->user());
+        $graph = $this->icons()->apply($this->repository()->graph($request->user()));
         $graph['positions'] = $this->layouts()->get($view);
 
         return response()->json($graph)->header('Cache-Control', 'no-store');
@@ -79,7 +80,7 @@ class TopologyController extends Controller
      */
     public function neighbors(Request $request, int $device): JsonResponse
     {
-        $graph = $this->repository()->graph($request->user());
+        $graph = $this->icons()->apply($this->repository()->graph($request->user()));
         $center = 'd' . $device;
         $edges = array_values(array_filter($graph['edges'], fn ($e) => $e['source'] === $center || $e['target'] === $center));
         $ids = [$center => true];
@@ -113,7 +114,7 @@ class TopologyController extends Controller
     public function nocData(Request $request): JsonResponse
     {
         $repo = $this->repository();
-        $graph = $repo->graph($request->user());
+        $graph = $this->icons()->apply($repo->graph($request->user()));
         $alerts = $repo->activeAlerts($request->user(), true);
         $aliases = $this->config()->siteAliases();
         $bySite = [];
@@ -136,6 +137,7 @@ class TopologyController extends Controller
                 $m = $e['members'][0] ?? null;
                 $linkProblems[] = [
                     'state' => $e['state'],
+                    'since' => $e['down_since'] ?? null,
                     'title' => $nodeNames[$e['source']] . ' ↔ ' . $nodeNames[$e['target']],
                     'detail' => match ($e['state']) {
                         'down' => ($m ? $m['local_port'] . ' ↔ ' . $m['remote_port'] . ' · ' : '') . 'link down',
@@ -185,7 +187,7 @@ class TopologyController extends Controller
             $key = $useGroups ? ($n['groups'][0] ?? 'g0') : $n['site'];
             $keyOf[$n['id']] = $key;
             $tiles[$key] ??= ['id' => $key, 'name' => $meta[$key]['name'] ?? ($useGroups ? 'Grupsuz' : 'Lokasyonsuz'), 'devices' => 0, 'down' => 0, 'crit' => 0, 'warn' => 0,
-                'problems' => $meta[$key]['problems'] ?? 0, 'critical' => 0, 'warning' => 0, 'alerts' => []];
+                'problems' => $meta[$key]['problems'] ?? 0, 'critical' => 0, 'warning' => 0, 'alerts' => [], 'links' => 0, 'links_down' => 0, 'issues' => []];
             $tiles[$key]['devices']++;
             if ($n['status'] === 'down') {
                 $tiles[$key]['down']++;
@@ -193,6 +195,31 @@ class TopologyController extends Controller
                 $tiles[$key]['crit']++;
             } elseif ($n['status'] === 'warning') {
                 $tiles[$key]['warn']++;
+            }
+        }
+        // Site kutusundaki linkler (iki ucu da o kutuda) ve kutuya dokunan link sorunları
+        foreach ($graph['edges'] as $e) {
+            $ka = $keyOf[$e['source']] ?? null;
+            $kb = $keyOf[$e['target']] ?? null;
+            if ($ka !== null && $ka === $kb) {
+                $tiles[$ka]['links']++;
+            }
+            if (! in_array($e['state'], ['down', 'degraded', 'critical', 'warning'], true)) {
+                continue;
+            }
+            $m = $e['members'][0] ?? null;
+            $text = $nodeNames[$e['source']] . ' ↔ ' . $nodeNames[$e['target']] . ' ' . match ($e['state']) {
+                'down' => ($m['local_port'] ?? '') . ' down',
+                'degraded' => ($e['bundle'] ?? 'bundle') . ' ' . $e['up_count'] . '/' . $e['count'] . ' üye up',
+                default => '%' . $e['util'],
+            };
+            foreach (array_unique(array_filter([$ka, $kb], fn ($k) => $k !== null)) as $k) {
+                if ($e['state'] === 'down') {
+                    $tiles[$k]['links_down']++;
+                }
+                if (count($tiles[$k]['issues']) < 3) {
+                    $tiles[$k]['issues'][] = ['state' => $e['state'], 'text' => trim($text)];
+                }
             }
         }
         foreach ($alerts as $a) {
@@ -251,7 +278,7 @@ class TopologyController extends Controller
             'tiles_by' => $useGroups ? 'group' : 'location',
             'kinds' => array_values($kinds),
             'thresholds' => $graph['thresholds'] ?? ['warning' => 70, 'critical' => 90],
-            'summary' => $graph['summary'],
+            'summary' => $graph['summary'] + GraphAssembler::omurga($graph['edges']),
             'sites' => $graph['sites'],
             'alerts' => [
                 'critical' => count(array_filter($alerts, fn ($a) => ! $a['hidden'] && ! $a['ack'] && $a['severity'] === 'critical')),
@@ -275,6 +302,20 @@ class TopologyController extends Controller
         $saved = $this->layouts()->put($validated['view'], $validated['positions']);
 
         return response()->json(['saved' => $saved]);
+    }
+
+    /** Haritada cihazın simge türünü seç (boş = otomatik). Yalnız yönetici, herkes için geçerli. */
+    public function saveIcon(Request $request): JsonResponse
+    {
+        abort_unless(Gate::allows('admin'), 403, 'Simgeyi yalnızca yöneticiler değiştirebilir.');
+        $v = $request->validate([
+            'id' => 'required|string|max:210',
+            'kind' => 'nullable|string|in:' . implode(',', IconStore::KINDS),
+        ]);
+        abort_unless(IconStore::validId($v['id']), 422, 'Geçersiz cihaz.');
+        abort_unless($this->icons()->set($v['id'], $v['kind'] ?? null), 500, 'Simge kaydedilemedi (depolama yazılamıyor ya da kayıt sınırı dolu).');
+
+        return response()->json(['id' => $v['id'], 'kind' => $v['kind'] ?? null]);
     }
 
     public function resetLayout(Request $request): JsonResponse
@@ -365,6 +406,11 @@ class TopologyController extends Controller
     private function maps(): MapStore
     {
         return new MapStore(storage_path('app/pharus-topology'));
+    }
+
+    private function icons(): IconStore
+    {
+        return new IconStore(storage_path('app/pharus-topology'));
     }
 
     private function layouts(): LayoutStore

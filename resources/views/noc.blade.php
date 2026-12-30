@@ -7,18 +7,35 @@
     <link rel="stylesheet" href="{{ route('pharus-topology.asset', ['file' => 'noc.css']) }}?v={{ $version }}">
 </head>
 <body>
-<main class="noc" id="noc">
+<main class="noc mode-ozet" id="noc">
     <header class="noc-head">
-        <span class="noc-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="19" cy="5" r="2.6" fill="currentColor"/><circle cx="19" cy="19" r="2.6" fill="currentColor"/><path d="M7.3 11 16.7 6M7.3 13l9.4 5" stroke="currentColor" stroke-width="1.8"/></svg></span>
-        <h1>Pharus NOC</h1>
+        <span class="noc-logo" aria-hidden="true"></span>
+        <h1>pharus <span class="noc-h1-sub">· NOC</span></h1>
         <span class="noc-live" id="noc-live"><i></i>CANLI</span>
         <span class="noc-state" id="noc-state"></span>
         <div class="noc-spacer"></div>
         <span class="noc-muted" id="noc-updated"></span>
+        <button type="button" class="noc-link" id="noc-mode">Ayrıntılı pano</button>
         <a class="noc-link" href="{{ route('pharus-topology.page') }}">Topoloji</a>
         <button type="button" class="noc-link" id="noc-fs">Tam ekran</button>
-        <div class="noc-time"><span class="noc-clock" id="noc-clock">--:--</span><span class="noc-date" id="noc-date"></span></div>
+        <span class="noc-date" id="noc-date"></span>
+        <span class="noc-clock" id="noc-clock">--:--</span>
     </header>
+
+    {{-- Özet pano (varsayılan): 4 gösterge, site sağlığı, aktif sorunlar --}}
+    <section class="noc-o-kpis" id="noc-o-kpis"></section>
+    <section class="noc-o-main">
+        <div class="noc-o-card noc-o-sites">
+            <div class="noc-o-h"><h2>Site sağlığı</h2><span class="noc-muted" id="noc-o-sites-by"></span></div>
+            <div class="noc-o-grid" id="noc-o-sites"></div>
+            <div class="noc-o-foot" id="noc-o-sites-foot"></div>
+        </div>
+        <div class="noc-o-card noc-o-probs">
+            <h2>Aktif sorunlar</h2>
+            <div class="noc-o-plist" id="noc-o-problems"></div>
+            <div class="noc-o-foot" id="noc-o-pfoot"></div>
+        </div>
+    </section>
 
     <section class="noc-kpis" id="noc-kpis"></section>
 

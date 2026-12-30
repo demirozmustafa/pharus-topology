@@ -52,7 +52,7 @@
             if (n.type === 'zone') { n.w = Math.round(el.data('w')); n.h = Math.round(el.data('h')); }
         });
     }
-    function vendorCls(n) { return S.iconStyle === 'vendor' && !n.external && n.icon ? ' vendor' : ''; }
+    function vendorCls(n) { return S.iconStyle === 'vendor' && !n.external && !n.kind_manual && n.icon ? ' vendor' : ''; }
     function nodeEl(n) {
         var el = { group: 'nodes', data: { id: n.id, etype: n.type }, position: { x: n.x || 0, y: n.y || 0 } };
         if (n.type === 'zone') {
@@ -132,6 +132,61 @@
         }
         return { group: 'edges', data: data, classes: cls };
     }
+    // ---------- aynı iki uç arasındaki çoklu linkler (ör. SAN ↔ ESX iki port) ----------
+    function pairKey(e) { return e.source < e.target ? e.source + '|' + e.target : e.target + '|' + e.source; }
+    function pairEdges(e) { var k = pairKey(e); return E.doc.edges.filter(function (x) { return pairKey(x) === k; }); }
+    function groupId(list) { return 'g:' + pairKey(list[0]); }
+    function isGrouped(list) { return list.length > 1 && list.every(function (x) { return x.bundle; }); }
+    function manualGroups() {
+        var map = {}, out = [];
+        E.doc.edges.forEach(function (e) { var k = pairKey(e); if (!map[k]) { map[k] = []; out.push(map[k]); } map[k].push(e); });
+        return out;
+    }
+    function groupByElId(id) {
+        if (String(id).indexOf('g:') !== 0) { return null; }
+        var k = String(id).slice(2), list = E.doc.edges.filter(function (x) { return pairKey(x) === k; });
+        return list.length ? list : null;
+    }
+    function shortP(n) { return PT.shortPort ? PT.shortPort(n) : n; }
+    function groupLive(list) {
+        // Her üyeyi grubun yönüne (list[0].source → target) çevir: ters çizilmiş linkin fwd/rev'i yer değiştirir
+        var s0 = list[0].source, known = list.map(function (e) {
+            var l = linkLive(e);
+            return l && e.source !== s0 ? Object.assign({}, l, { fwd: l.rev, rev: l.fwd }) : l;
+        }).filter(Boolean);
+        if (!known.length) { return null; }
+        var fwd = 0, rev = 0, speed = 0, down = 0;
+        known.forEach(function (l) { if (l.state === 'down') { down++; return; } fwd += l.fwd; rev += l.rev; speed += l.speed || 0; });
+        var util = speed ? Math.round(Math.max(fwd, rev) / speed * 1000) / 10 : null;
+        var state = down === known.length ? 'down' : down ? 'degraded'
+            : util != null && util >= E.thr.critical ? 'critical' : util != null && util >= E.thr.warning ? 'warning' : 'up';
+        return { fwd: fwd, rev: rev, util: util, speed: speed, state: state, down: down, known: known.length };
+    }
+    function groupLabel(list, live) {
+        var s0 = list[0].source, side = function (e, me) { var mine = e.source === me; var id = mine ? e.sport : e.tport, nm = mine ? e.spname : e.tpname; return id ? shortP(portName(id, nm)) : ''; };
+        var tgt = list[0].target;
+        var a = list.map(function (e) { return side(e, s0); }).filter(Boolean), b = list.map(function (e) { return side(e, tgt); }).filter(Boolean);
+        var parts = [list.length + '× link'];
+        if (a.length || b.length) { parts.push((a.join(',') || '?') + ' ↔ ' + (b.join(',') || '?')); }
+        if (live && live.speed) { parts.push(hizKisa(live.speed)); }
+        if (live && live.state === 'down') { parts.push('DOWN'); } else if (live && live.down) { parts.push(live.down + '/' + live.known + ' down'); } else if (live && live.util != null) { parts.push('%' + live.util); }
+        return parts.join(' · ');
+    }
+    function groupEl(list) {
+        var live = groupLive(list), e0 = list[0];
+        var data = { id: groupId(list), source: e0.source, target: e0.target, label: groupLabel(list, live), w: 3, style: e0.style || 'solid' };
+        var cls = 'manual mgroup bundle lbl ms-' + (e0.style || 'solid') + ' st-' + (live ? (live.state === 'degraded' ? 'warning' : live.state) : 'up');
+        if (live && live.speed) { var fake = { count: list.length, speed: live.speed, util: live.util, bps_fwd: live.fwd, bps_rev: live.rev, state: live.state, oob: false, l3: false }; Object.assign(data, PT.flowData(fake)); data.w = PT.edgeWidth(fake); }
+        return { group: 'edges', data: data, classes: cls };
+    }
+    function manualEls(ids) {
+        var out = [];
+        manualGroups().forEach(function (list) {
+            if (!ids[list[0].source] || !ids[list[0].target]) { return; }
+            if (isGrouped(list)) { out.push(groupEl(list)); } else { list.forEach(function (e) { out.push(manualEdgeEl(e)); }); }
+        });
+        return out;
+    }
     function edgePortIds() {
         var ids = [];
         E.doc.edges.forEach(function (e) { if (e.sport) { ids.push(e.sport); } if (e.tport) { ids.push(e.tport); } });
@@ -150,15 +205,17 @@
     function updateManualEdges() {
         var c = cy();
         if (!c) { return; }
-        E.doc.edges.forEach(function (e) {
-            var el = c.getElementById(e.id);
-            if (!el.length) { return; }
-            var fresh = manualEdgeEl(e);
-            el.data(fresh.data);
-            el.classes(fresh.classes + (el.hasClass('hover') ? ' hover' : ''));
+        manualGroups().forEach(function (list) {
+            (isGrouped(list) ? [groupEl(list)] : list.map(manualEdgeEl)).forEach(function (fresh) {
+                var el = c.getElementById(fresh.data.id);
+                if (!el.length) { return; }
+                el.data(fresh.data);
+                el.classes(fresh.classes + (el.hasClass('hover') ? ' hover' : ''));
+            });
         });
         var sel = c.$('edge:selected');
         if (sel.length === 1 && docEdge(sel.id())) { liveBox(docEdge(sel.id())); }
+        if (sel.length === 1 && groupByElId(sel.id())) { var gb = document.getElementById('pt-glive'); if (gb) { gb.innerHTML = groupMembersHtml(groupByElId(sel.id())); bindMembers(gb, groupByElId(sel.id())); } }
     }
     function devicePorts(devId) {
         var num = String(devId).replace(/^d/, '');
@@ -172,8 +229,7 @@
         var els = E.doc.nodes.map(nodeEl), ids = {};
         E.doc.nodes.forEach(function (n) { ids[n.id] = 1; });
         autoEdges().forEach(function (e) { els.push(autoEdgeEl(e)); });
-        E.doc.edges.forEach(function (e) { if (ids[e.source] && ids[e.target]) { els.push(manualEdgeEl(e)); } });
-        return els;
+        return els.concat(manualEls(ids));
     }
 
     function styles(t) {
@@ -202,7 +258,12 @@
             { selector: 'node.link-src', style: { 'underlay-color': C.accent, 'underlay-opacity': 0.3, 'underlay-padding': 10 } },
             { selector: 'edge.manual', style: { 'line-color': t.link, 'label': 'data(label)' } },
             { selector: 'edge.ms-dashed', style: { 'line-style': 'dashed', 'line-dash-pattern': [9, 6] } },
-            { selector: 'edge.ms-dotted', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5] } }
+            { selector: 'edge.ms-dotted', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5] } },
+            // Elle gruplanan linkler: port-channel gibi çift çizgi
+            { selector: 'edge.mgroup', style: { 'line-color': t.canvas, 'width': 2, 'underlay-color': t.link, 'underlay-opacity': 1, 'underlay-padding': 2.5, 'label': 'data(label)' } },
+            { selector: 'edge.mgroup.st-warning', style: { 'underlay-color': t.warn } },
+            { selector: 'edge.mgroup.st-critical, edge.mgroup.st-down', style: { 'underlay-color': t.crit } },
+            { selector: 'edge.mgroup:selected', style: { 'underlay-color': C.accent } }
         ];
     }
 
@@ -318,13 +379,16 @@
     }
     function addLink(a, b) {
         if (a === b) { return; }
-        var dup = E.doc.edges.some(function (e) { return (e.source === a && e.target === b) || (e.source === b && e.target === a); });
-        if (dup && !window.confirm('Bu iki öğe arasında zaten elle çizilmiş bir link var. Bir tane daha eklensin mi?')) { return; }
         var prev = snapshot();
         var e = { id: uid('m:'), source: a, target: b, label: '', media: '', style: 'solid' };
+        var sib = pairEdges(e);
+        // Aynı iki uç arasına ikinci/üçüncü link (ör. SAN ↔ ESX iki port): onay sormadan yan yana çizilir.
+        // Grup halindeyse yeni üye düzenlenebilsin diye grup açılır; port seçilince yeniden gruplanabilir.
+        if (sib.length) { e.media = sib[0].media; e.style = sib[0].style; sib.forEach(function (x) { delete x.bundle; }); }
         E.doc.edges.push(e);
-        cy().add(manualEdgeEl(e));
+        if (sib.length) { rebuild(); } else { cy().add(manualEdgeEl(e)); }
         changed(prev);
+        if (sib.length) { PT.notify('Bu ikili arasında ' + (sib.length + 1) + '. link eklendi — portlarını seçin', 'success'); }
         cy().$(':selected').unselect();
         cy().getElementById(e.id).select();
         panel();
@@ -398,7 +462,7 @@
         var autos = sel.filter('edge.auto');
         var prev = snapshot();
         var ids = {};
-        sel.forEach(function (x) { ids[x.id()] = 1; });
+        sel.forEach(function (x) { ids[x.id()] = 1; var g = groupByElId(x.id()); if (g) { g.forEach(function (m) { ids[m.id] = 1; }); } });
         E.doc.nodes = E.doc.nodes.filter(function (n) { return !ids[n.id]; });
         E.doc.edges = E.doc.edges.filter(function (e) { return !ids[e.id] && !ids[e.source] && !ids[e.target]; });
         changed(prev);
@@ -853,6 +917,8 @@
         if (el.isEdge()) {
             var me = docEdge(id);
             if (me) { p.innerHTML = edgeForm(me, el); bindEdgeForm(p, me); return; }
+            var grp = groupByElId(id);
+            if (grp) { p.innerHTML = groupForm(grp, el); bindGroupForm(p, grp); return; }
             var ae = PT.edgeById(id);
             if (ae) { p.innerHTML = PT.edgePanel(ae) + '<div class="pt-alert is-info">Bu link Pharus\'taki LLDP/CDP verisinden gelir ve canlı güncellenir.</div>'; bindLive(p); }
             return;
@@ -969,6 +1035,54 @@
             (l.b ? '<a class="pt-btn pt-btn-sm" href="' + esc(l.b.url) + '" target="_blank" rel="noopener">' + esc(l.b.name) + ' grafiği</a>' : '') + '</div>';
     }
     function liveBox(e) { var box = document.getElementById('pt-live'); if (box) { box.innerHTML = liveHtml(e); } }
+    function setGrouped(list, on) {
+        var prev = snapshot();
+        list.forEach(function (x) { if (on) { x.bundle = true; } else { delete x.bundle; } });
+        changed(prev); rebuild();
+        cy().$(':selected').unselect();
+        var t = cy().getElementById(on ? groupId(list) : list[0].id); if (t.length) { t.select(); }
+        panel();
+    }
+    function groupMembersHtml(list) {
+        var s0 = list[0].source;
+        return '<div class="pt-glist">' + list.map(function (e, i) {
+            var mine = e.source === s0, l = linkLive(e);
+            var pa = (mine ? e.sport : e.tport) ? shortP(portName(mine ? e.sport : e.tport, mine ? e.spname : e.tpname)) : '—';
+            var pb = (mine ? e.tport : e.sport) ? shortP(portName(mine ? e.tport : e.sport, mine ? e.tpname : e.spname)) : '—';
+            var st = !l ? '<span class="pt-muted">port yok</span>' : l.state === 'down' ? '<span class="pt-badge-s st-down">Down</span>'
+                : '<span class="pt-mono">' + (l.speed ? hizKisa(l.speed) : '') + (l.util != null ? ' · %' + l.util : '') + '</span>';
+            return '<div class="pt-grow" data-member="' + esc(e.id) + '"><span class="pt-mono">' + (i + 1) + '. ' + esc(pa) + ' ↔ ' + esc(pb) + '</span>' + st + '</div>';
+        }).join('') + '</div>';
+    }
+    function groupForm(list, el) {
+        var a = el.source(), b = el.target(), live = groupLive(list);
+        var nm = function (x) { return x.data('name') || String(x.data('label') || '').split('\n')[0]; };
+        var st = live ? { up: 'Up', warning: 'Yüksek doluluk', critical: 'Kritik doluluk', down: 'Down', degraded: live.down + '/' + live.known + ' üye down' }[live.state] : '';
+        return '<h2>' + esc(nm(a)) + ' ↔ ' + esc(nm(b)) + '</h2><div class="pt-muted" style="margin-top:2px">' + list.length + '× link · elle çizilen grup</div>' +
+            (live ? '<div style="display:flex;gap:8px;align-items:center;margin:10px 0"><span class="pt-badge-s st-' + (live.state === 'degraded' ? 'warning' : live.state) + '">' + esc(st) + '</span><span class="pt-muted">' +
+                (live.speed ? hizKisa(live.speed) + ' toplam · ' : '') + (live.util != null ? '%' + live.util + ' doluluk' : '') + '</span></div>' : '') +
+            '<h3>Üyeler</h3><div id="pt-glive">' + groupMembersHtml(list) + '</div>' +
+            (E.editing ? '<div class="pt-actions"><button type="button" class="pt-btn" data-x="ungroup">Ayrı ayrı göster</button><button type="button" class="pt-btn" data-x="more">+ Link ekle</button></div>' +
+                '<div class="pt-actions"><button type="button" class="pt-btn pt-btn-danger" data-x="del">Grubu sil</button></div>' : '');
+    }
+    function bindGroupForm(p, list) {
+        var u = p.querySelector('[data-x="ungroup"]'); if (u) { u.onclick = function () { setGrouped(list, false); }; }
+        var m = p.querySelector('[data-x="more"]'); if (m) { m.onclick = function () { addLink(list[0].source, list[0].target); }; }
+        var d = p.querySelector('[data-x="del"]'); if (d) { d.onclick = removeSelected; }
+        bindMembers(p, list);
+    }
+    function bindMembers(p, list) {
+        if (E.editing) {
+            p.querySelectorAll('[data-member]').forEach(function (row) {
+                row.style.cursor = 'pointer'; row.title = 'Bu linki düzenle (grup açılır)';
+                row.addEventListener('click', function () {
+                    var id = row.getAttribute('data-member');
+                    setGrouped(list, false);
+                    cy().$(':selected').unselect(); cy().getElementById(id).select(); panel();
+                });
+            });
+        }
+    }
     function edgeForm(e, el) {
         var a = el.source(), b = el.target();
         var nm = function (x) { return x.data('name') || String(x.data('label') || '').split('\n')[0]; };
@@ -980,6 +1094,9 @@
                 field('Etiket', '<input class="pt-input" data-f="label" value="' + esc(e.label || '') + '" placeholder="boş bırakılırsa port adları yazılır">') +
                 field('Kablo / bağlantı tipi', '<select class="pt-select" data-f="media">' + MEDIA.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (e.media || '') ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>') +
                 field('Çizgi', '<div class="pt-seg">' + STYLES.map(function (s) { return '<button type="button" data-style="' + s[0] + '" class="' + ((e.style || 'solid') === s[0] ? 'is-on' : '') + '">' + s[1] + '</button>'; }).join('') + '</div>') +
+                (pairEdges(e).length > 1 ? '<div class="pt-alert is-info">Bu iki uç arasında ' + pairEdges(e).length + ' link var. Haritada yan yana çizilir; isterseniz tek bir "' + pairEdges(e).length + '× link" olarak gösterin.</div>' : '') +
+                '<div class="pt-actions"><button type="button" class="pt-btn" data-x="more">+ Bu ikiliye link ekle</button>' +
+                (pairEdges(e).length > 1 ? '<button type="button" class="pt-btn" data-x="group">Tek link olarak grupla</button>' : '') + '</div>' +
                 '<div class="pt-actions"><button type="button" class="pt-btn" data-x="swap">Yönü çevir</button><button type="button" class="pt-btn pt-btn-danger" data-x="del">Linki sil</button></div>'
                 : '<dl class="pt-dl">' + (e.label ? '<dt>Etiket</dt><dd>' + esc(e.label) + '</dd>' : '') + '<dt>Tip</dt><dd>' + esc((MEDIA.filter(function (m) { return m[0] === (e.media || ''); })[0] || MEDIA[0])[1]) + '</dd></dl>');
     }
@@ -996,6 +1113,8 @@
             b.addEventListener('click', function () { var prev = snapshot(); e.style = b.getAttribute('data-style'); var fresh = manualEdgeEl(e); el.classes(fresh.classes); el.data('style', e.style); changed(prev); panel(); });
         });
         var del = p.querySelector('[data-x="del"]'); if (del) { del.onclick = removeSelected; }
+        var more = p.querySelector('[data-x="more"]'); if (more) { more.onclick = function () { addLink(e.source, e.target); }; }
+        var grpB = p.querySelector('[data-x="group"]'); if (grpB) { grpB.onclick = function () { setGrouped(pairEdges(e), true); }; }
         var sw = p.querySelector('[data-x="swap"]');
         if (sw) {
             sw.onclick = function () {
@@ -1012,8 +1131,10 @@
             var doldur = function (list) {
                 var f = (q && q.value || '').toLocaleLowerCase('tr'), cur = String(e[uc + 'port'] || '');
                 var rows = list.filter(function (x) { return !f || (x.name + ' ' + x.alias).toLocaleLowerCase('tr').indexOf(f) >= 0 || String(x.id) === cur; });
+                var used = {};
+                E.doc.edges.forEach(function (o) { if (o.id === e.id) { return; } if (o.source === node && o.sport) { used[o.sport] = 1; } if (o.target === node && o.tport) { used[o.tport] = 1; } });
                 sel.innerHTML = '<option value="">— port seçilmedi —</option>' + rows.map(function (x) {
-                    var t = x.name + (x.speed ? ' · ' + hizKisa(x.speed) : '') + (x.up ? '' : ' · down') + (x.alias ? ' — ' + x.alias : '');
+                    var t = x.name + (x.speed ? ' · ' + hizKisa(x.speed) : '') + (x.up ? '' : ' · down') + (used[x.id] ? ' · başka linkte' : '') + (x.alias ? ' — ' + x.alias : '');
                     return '<option value="' + x.id + '"' + (String(x.id) === cur ? ' selected' : '') + '>' + esc(t) + '</option>';
                 }).join('');
             };

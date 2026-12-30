@@ -40,9 +40,21 @@ final class TopologyRepository
         $devices = Device::hasAccess($user)
             ->where('disabled', 0)
             ->with('location:id,location')
-            ->get(['device_id', 'hostname', 'sysName', 'display', 'ip', 'hardware', 'os', 'version', 'type', 'status', 'location_id', 'icon', 'features']);
+            ->select(['device_id', 'hostname', 'sysName', 'display', 'ip', 'hardware', 'os', 'version', 'type', 'status', 'location_id', 'icon', 'features', 'uptime'])
+            // timestamp kolonlarının epoch'u DB'den: Carbon ayrıştırması DB oturumu ile PHP saat dilimi farklıysa kayar
+            ->selectRaw('UNIX_TIMESTAMP(last_polled) as polled_ts, UNIX_TIMESTAMP(last_discovered) as discovered_ts')
+            ->get();
 
         $deviceIds = $devices->pluck('device_id')->all();
+
+        // ifLastChange cihazın sysUpTime'ına göre zaman damgasıdır (1/100 sn); duvar saatine çevirmek için
+        // cihazın son yoklamadaki uptime'ı gerekir. LibreNMS'in port sayfası da aynı hesabı yapar.
+        $clock = [];
+        foreach ($devices as $d) {
+            if ((int) $d->uptime > 0 && (int) $d->polled_ts > 0) {
+                $clock[(int) $d->device_id] = [(int) $d->uptime, (int) $d->polled_ts];
+            }
+        }
 
         $links = Link::hasAccess($user)
             ->whereIn('local_device_id', $deviceIds)
@@ -81,8 +93,8 @@ final class TopologyRepository
         foreach (array_chunk(array_keys($portIds), 1000) as $chunk) {
             Port::whereIn('port_id', $chunk)
                 ->toBase()
-                ->get(['port_id', 'device_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifOperStatus', 'ifInOctets_rate', 'ifOutOctets_rate', 'ifType'])
-                ->each(function ($p) use (&$ports): void {
+                ->get(['port_id', 'device_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifOperStatus', 'ifInOctets_rate', 'ifOutOctets_rate', 'ifType', 'ifLastChange'])
+                ->each(function ($p) use (&$ports, $clock): void {
                     $speed = (int) $p->ifSpeed; // LibreNMS ifHighSpeed'i zaten ifSpeed'e (bps) yazar
                     $ports[(int) $p->port_id] = [
                         'id' => (int) $p->port_id,
@@ -94,8 +106,17 @@ final class TopologyRepository
                         'in_rate' => (float) $p->ifInOctets_rate,
                         'out_rate' => (float) $p->ifOutOctets_rate,
                         'type' => (string) $p->ifType,
+                        'changed_at' => self::degisimZamani($clock[(int) $p->device_id] ?? null, (int) $p->ifLastChange),
                     ];
                 });
+        }
+
+        // Down portların düşüş zamanı: önce LibreNMS'in kendi olay kaydı ("ifOperStatus: up -> down").
+        // ifLastChange yalnız yedek; devices.uptime sysUpTime olmayabilir (bkz. degisimZamani).
+        $downIds = array_keys(array_filter($ports, fn ($p) => strtolower($p['oper']) !== 'up'));
+        $downDevices = array_values(array_unique(array_map(fn ($id) => $ports[$id]['device_id'], $downIds)));
+        foreach (self::olayKaydiDususleri($downIds, $downDevices) as $pid => $ts) {
+            $ports[$pid]['changed_at'] = $ts;
         }
 
         // Kablo tipi için SFP/transceiver bilgisi (LibreNMS 24.x+; tablo yoksa sessizce atla)
@@ -171,7 +192,7 @@ final class TopologyRepository
 
         $deviceRows = $devices->map(fn (Device $d) => [
             'id' => $d->device_id,
-            'name' => $d->displayName(),
+            'name' => $d->displayName() ?: ((string) $d->sysName ?: $d->hostname),
             'sysname' => (string) $d->sysName,
             'hostname' => $d->hostname,
             'ip' => (string) ($d->ip ?? $d->hostname),
@@ -188,6 +209,11 @@ final class TopologyRepository
 
         $graph = (new GraphAssembler($this->config))->assemble($deviceRows, $ports, $links, $stacks, $alerts, $groupNames, $deviceGroups, $portNames, $macIndex);
         $graph['sources'] = $this->config->includeMac() ? ['LLDP/CDP', 'ARP/MAC'] : ['LLDP/CDP'];
+        // "son keşif": LLDP/CDP komşulukları keşif (discovery) turunda yenilenir
+        $kesif = $devices->map(fn (Device $d) => (int) $d->discovered_ts)->max();
+        $graph['discovered_at'] = $kesif ?: null;
+        // En yeni keşif, haftalarca keşfedilmemiş cihazları saklamasın: 2 günden eski keşifli (up) cihaz sayısı
+        $graph['discovered_stale'] = $devices->filter(fn (Device $d) => (int) $d->status === 1 && (int) $d->discovered_ts > 0 && (int) $d->discovered_ts < time() - 2 * 86400)->count();
 
         return $graph;
     }
@@ -255,7 +281,10 @@ final class TopologyRepository
             ->orderByRaw("FIELD(alert_rules.severity, 'critical', 'warning', 'ok')")
             ->orderByDesc('alerts.timestamp')
             ->limit(500)
-            ->get(['alerts.id', 'alerts.device_id', 'alerts.timestamp', 'alerts.state', 'alert_rules.name as rule', 'alert_rules.severity', 'devices.hostname', 'devices.sysName', 'devices.display', 'locations.location'])
+            // UNIX_TIMESTAMP: tarayıcı saat dilimine bağlı kalmadan süre hesabı (metin tarih sunucu dilimindedir)
+            ->select(['alerts.id', 'alerts.device_id', 'alerts.timestamp', 'alerts.state', 'alert_rules.name as rule', 'alert_rules.severity', 'devices.hostname', 'devices.sysName', 'devices.display', 'locations.location'])
+            ->selectRaw('UNIX_TIMESTAMP(alerts.timestamp) as ts')
+            ->get()
             ->map(fn ($a) => [
                 'id' => (int) $a->id,
                 'device_id' => (int) $a->device_id,
@@ -264,6 +293,7 @@ final class TopologyRepository
                 'severity' => (string) $a->severity,
                 'location' => (string) $a->location,
                 'timestamp' => (string) $a->timestamp,
+                'ts' => (int) $a->ts,
                 'ack' => (int) $a->state === 2,
                 'hidden' => $hide !== null && (bool) preg_match(Config::delimit($hide), (string) $a->rule),
                 'url' => self::deviceUrl((int) $a->device_id, 'alerts'),
@@ -271,6 +301,75 @@ final class TopologyRepository
             ->all();
     }
 
+
+    /** 2^32 / 100 saniye: sysUpTime (timeticks) bu sürede sıfıra döner */
+    public const SYSUPTIME_SARMA = 42_949_672;
+
+    /**
+     * Portların son ifOperStatus değişikliği (LibreNMS eventlog, type=interface, reference=port_id).
+     * eventlog.datetime "datetime" kolonudur, LibreNMS'in PHP'si kendi saat diliminde yazar; PHP'de aynı dilimle okunur.
+     *
+     * eventlog'da reference indeksli değil: sorgu device_id indeksine (down portların cihazları) ve 30 günlük
+     * pencereye (LibreNMS eventlog_purge varsayılanı) dayanır; "-> NULL" (SNMP anlık kopması) satırları sayılmaz.
+     *
+     * @param  list<int>  $portIds
+     * @param  list<int>  $deviceIds  down portların cihazları
+     * @return array<int, int> port_id => unix
+     */
+    public static function olayKaydiDususleri(array $portIds, array $deviceIds): array
+    {
+        $out = [];
+        if (! $portIds || ! $deviceIds) {
+            return $out;
+        }
+        foreach (array_chunk($portIds, 500) as $chunk) {
+            try {
+                DB::table('eventlog')->whereIn('device_id', $deviceIds)->where('type', 'interface')
+                    ->whereIn('reference', array_map('strval', $chunk))
+                    ->where('message', 'like', 'ifOperStatus:%')
+                    ->where('message', 'not like', '%-> NULL')
+                    ->where('datetime', '>=', date('Y-m-d H:i:s', time() - 30 * 86400))
+                    ->groupBy('reference')
+                    ->selectRaw('reference, MAX(datetime) as son')
+                    ->get()
+                    ->each(function ($r) use (&$out): void {
+                        $ts = strtotime((string) $r->son);
+                        if ($ts !== false && $ts > 0) {
+                            $out[(int) $r->reference] = $ts;
+                        }
+                    });
+            } catch (\Throwable) {
+                return $out; // eventlog yoksa ya da şema farklıysa yedek yola düş
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Portun son durum değişikliğinin unix zamanı; bilinmiyorsa null.
+     * ifLastChange 0 ise ya da cihaz o porttan sonra yeniden başladıysa (sayaç uptime'ı aşar) güvenilmez.
+     *
+     * @param  array{0:int,1:int}|null  $clock  [uptime sn, son yoklama unix]
+     */
+    public static function degisimZamani(?array $clock, int $ifLastChange): ?int
+    {
+        if ($clock === null || $ifLastChange <= 0) {
+            return null;
+        }
+        [$uptime, $polled] = $clock;
+        // LibreNMS uptime'ı sysUpTime / snmpEngineTime / hrSystemUptime'ın en büyüğü olarak yazar; sysUpTime
+        // 32 bitte 497,1 günde sarar. Uptime bu sınırı aştıysa ifLastChange'in tabanı bilinmez: süre uydurma.
+        if ($uptime >= self::SYSUPTIME_SARMA) {
+            return null;
+        }
+        $since = intdiv($ifLastChange, 100);
+        if ($since > $uptime) {
+            return null;
+        }
+
+        return $polled - ($uptime - $since);
+    }
     /** LibreNMS'in kendi cihaz adresi (/device/{id}/{tab}); eski "device=…/tab=…" biçimi yeni sürümlerde 404 verir */
     public static function deviceUrl(int $id, ?string $tab = null): string
     {

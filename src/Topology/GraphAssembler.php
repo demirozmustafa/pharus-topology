@@ -290,6 +290,7 @@ final class GraphAssembler
                 'in_rate' => (float) ($localPort['in_rate'] ?? 0),
                 'out_rate' => (float) ($localPort['out_rate'] ?? 0),
                 'up' => $this->portUp($localPort) && ($remotePort === null || $this->portUp($remotePort)),
+                'changed_at' => self::sonDegisim($localPort, $remotePort),
                 'protocol' => $isMac ? 'ARP/MAC' : strtoupper((string) ($l['protocol'] ?? '')),
                 'mac' => $isMac,
                 'local_parent' => isset($parentOf[$lp]) ? ($ports[$parentOf[$lp]]['name'] ?? null) : null,
@@ -428,6 +429,9 @@ final class GraphAssembler
             'oob' => $isOob,
             'external' => $nodes[$a]['external'] || $nodes[$b]['external'],
             'inter_site' => $nodes[$a]['site'] !== $nodes[$b]['site'],
+            // Link ne zamandır down: son üyenin düştüğü an (cihazın kendisi down ise bilinmez)
+            'down_since' => $state === 'down' && ! $sourceDown && ! $targetDown
+                ? (max(array_map(fn ($m) => $m['changed_at'] ?? 0, $list)) ?: null) : null,
             'members' => array_map(fn ($m) => [
                 'local_port' => $m['local_port'],
                 'remote_port' => $m['remote_port'],
@@ -437,6 +441,9 @@ final class GraphAssembler
                 'speed_label' => self::speedLabel($m['speed']),
                 'util' => empty($m['mac']) && $m['speed'] > 0 && $m['up'] ? round(max($m['in_rate'], $m['out_rate']) * 8 / $m['speed'] * 100, 1) : null,
                 'up' => $m['up'],
+                'down_since' => $m['up'] ? null : ($m['changed_at'] ?? null),
+                'local_parent' => $m['local_parent'] ?? null,
+                'remote_parent' => $m['remote_parent'] ?? null,
                 'protocol' => $m['protocol'],
                 'media' => $m['media']['type'],
                 'media_label' => self::MEDIA_LABELS[$m['media']['type']] ?? '',
@@ -901,6 +908,19 @@ final class GraphAssembler
     /**
      * @param  array<string, mixed>|null  $port
      */
+    /**
+     * İki uçtan bilinen en geç durum değişikliği (unix) — linki son düşüren taraf.
+     *
+     * @param  array<string, mixed>|null  $a
+     * @param  array<string, mixed>|null  $b
+     */
+    private static function sonDegisim(?array $a, ?array $b): ?int
+    {
+        $t = max((int) ($a['changed_at'] ?? 0), (int) ($b['changed_at'] ?? 0));
+
+        return $t > 0 ? $t : null;
+    }
+
     private function portUp(?array $port): bool
     {
         if ($port === null) {
@@ -1071,5 +1091,22 @@ final class GraphAssembler
         }
 
         return $bps . 'b';
+    }
+
+    /**
+     * NOC "omurga linkleri": OOB/yönetim ve Pharus dışı komşu linkleri hariç; down ile eksik üyeli ayrı sayılır.
+     *
+     * @param  list<array<string, mixed>>  $edges
+     * @return array{backbone: int, backbone_down: int, backbone_degraded: int}
+     */
+    public static function omurga(array $edges): array
+    {
+        $b = array_filter($edges, fn ($e) => empty($e['oob']) && empty($e['external']));
+
+        return [
+            'backbone' => count($b),
+            'backbone_down' => count(array_filter($b, fn ($e) => ($e['state'] ?? '') === 'down')),
+            'backbone_degraded' => count(array_filter($b, fn ($e) => ($e['state'] ?? '') === 'degraded')),
+        ];
     }
 }

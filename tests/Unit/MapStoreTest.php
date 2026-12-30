@@ -85,4 +85,21 @@ final class MapStoreTest extends TestCase
         $this->assertArrayNotHasKey('sport', $c, 'geçersiz port id atılır');
         $this->assertArrayNotHasKey('tport', $c);
     }
+
+    public function testParallelLinksBetweenSamePairAreKeptWithGroupFlag(): void
+    {
+        $doc = MapStore::cleanDoc([
+            'nodes' => [['id' => 'd1', 'type' => 'device', 'x' => 0, 'y' => 0], ['id' => 'd2', 'type' => 'device', 'x' => 9, 'y' => 0]],
+            'edges' => [
+                ['id' => 'm:san1', 'source' => 'd1', 'target' => 'd2', 'sport' => 11, 'tport' => 21, 'bundle' => true],
+                ['id' => 'm:san2', 'source' => 'd2', 'target' => 'd1', 'sport' => 22, 'tport' => 12, 'bundle' => 1],
+                ['id' => 'm:san3', 'source' => 'd1', 'target' => 'd2', 'bundle' => false],
+            ],
+        ]);
+        $this->assertCount(3, $doc['edges'], 'SAN ↔ ESX gibi aynı ikiliye birden çok link çizilebilir');
+        $this->assertTrue($doc['edges'][0]['bundle']);
+        $this->assertTrue($doc['edges'][1]['bundle']);
+        $this->assertArrayNotHasKey('bundle', $doc['edges'][2]);
+        $this->assertSame(22, $doc['edges'][1]['sport'], 'her linkin kendi port çifti korunur');
+    }
 }

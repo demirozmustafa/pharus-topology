@@ -12,7 +12,7 @@
     var C = { ok: '#2E9E4F', warn: '#E8930C', crit: '#DD3B37', accent: '#1787C9', site: '#5DB6EA', dim: '#3A4A66', ext: '#6E7D96' };
     var S = {
         view: 'layered', data: null, cy: null, sitesOff: {}, onlyProblems: false, hideOob: false, hideExternal: false,
-        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'type'; } catch (e) { return 'type'; } })(), showAllSites: false, flow: (function () { try { return localStorage.getItem('pt-flow') !== '0'; } catch (e) { return true; } })(), theme: (function () { try { return localStorage.getItem('pt-theme') || 'light'; } catch (e) { return 'light'; } })(), groupFilter: '', dirty: false, selected: null, trace: null, timer: null, firstLoad: true
+        allLabels: false, showIsolated: false, groupBy: cfg.grouping || 'group', ego: null, egoDepth: 2, hidden: {}, map: null, iconStyle: (function () { try { return localStorage.getItem('pt-icon-style') || 'card'; } catch (e) { return 'card'; } })(), showAllSites: false, flow: (function () { try { return localStorage.getItem('pt-flow') === '1'; } catch (e) { return false; } })(), theme: (function () { try { return localStorage.getItem('pt-theme') || 'dark'; } catch (e) { return 'dark'; } })(), groupFilter: '', dirty: false, selected: null, trace: null, timer: null, firstLoad: true
     };
     var $ = function (id) { return document.getElementById(id); };
     var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
@@ -30,7 +30,22 @@
         var d = (Date.now() - new Date(iso).getTime()) / 1000;
         if (d < 60) { return 'az önce'; }
         if (d < 3600) { return Math.round(d / 60) + ' dk önce'; }
-        return Math.round(d / 3600) + ' sa önce';
+        if (d < 86400) { return Math.round(d / 3600) + ' sa önce'; }
+        return Math.round(d / 86400) + ' gün önce';
+    }
+    // unix zamanından bu yana geçen süre: "12 dk", "3 sa", "2 gün"
+    function sureUzun(ts) {
+        var d = Math.max(0, Date.now() / 1000 - ts);
+        if (d < 3600) { return Math.max(1, Math.round(d / 60)) + ' dakikadır'; }
+        if (d < 86400) { return Math.round(d / 3600) + ' saattir'; }
+        return Math.round(d / 86400) + ' gündür';
+    }
+    function sure(ts) {
+        if (!ts) { return ''; }
+        var d = Math.max(0, Date.now() / 1000 - ts);
+        if (d < 3600) { return Math.max(1, Math.round(d / 60)) + ' dk'; }
+        if (d < 86400) { return Math.round(d / 3600) + ' sa'; }
+        return Math.round(d / 86400) + ' gün';
     }
 
     // ---------- Veri ----------
@@ -155,8 +170,12 @@
 
     // ---------- Yerleşim ----------
     var W = 210, H = 140, PER_ROW = 8, SITE_GAP = 150, ROW_GAP = 170, MAX_ROW_W = 2600;
+    var CARD_W = 172, CARD_H = 48;
 
     function layeredPositions(vis, perSite) {
+        W = cardMode() ? CARD_W + 28 : 210;
+        H = cardMode() ? CARD_H + 52 : 140;
+        S.layerOf = perSite ? null : {};
         var layers = S.data.layers.map(function (l) { return l.id; });
         var present = {};
         Object.keys(vis.nodes).forEach(function (n) { present[vis.nodes[n]._g] = 1; });
@@ -243,7 +262,7 @@
         });
         if (cur.length) { rows.push(cur); }
         var pos = {}, yBase = 0;
-        rows.forEach(function (rowSites) {
+        rows.forEach(function (rowSites, rowIdx) {
             var rowBottom = yBase, x0 = 0, shared = {}, y = yBase;
             if (!perSite) {
                 // Katmanlı görünüm: aynı satırdaki sitelerde katmanlar aynı hizada
@@ -271,6 +290,7 @@
                     row.forEach(function (id, i) {
                         var r = Math.floor(i / PER_ROW), inRow = Math.min(PER_ROW, row.length - r * PER_ROW), c = i % PER_ROW;
                         pos[id] = { x: x0 + (width - inRow) * W / 2 + c * W, y: layerY[l] + r * H };
+                        if (S.layerOf) { S.layerOf[id] = { row: rowIdx, layer: l }; }
                     });
                 });
                 x0 += width * W + SITE_GAP;
@@ -290,13 +310,26 @@
     function mediaTag(e) { return MEDIA_SHORT[e.media] || ''; }
     function edgeLabel(e) {
         var m = e.members[0] || {};
-        if (e.state === 'down') { return shortPort(m.local_port) + ' · DOWN'; }
+        if (e.state === 'down') { return shortPort(m.local_port) + ' · DOWN' + (e.down_since ? ' ' + sure(e.down_since) : ''); }
         if (e.state === 'degraded') { return shortPort(e.bundle || 'Bundle') + ' · ' + e.up_count + '/' + e.count + ' up'; }
         var parts = [];
-        if (e.bundle) { parts.push(shortPort(e.bundle)); }
-        if (mediaTag(e)) { parts.push(mediaTag(e) + ' ' + e.speed_label); } else { parts.push(e.speed_label); }
+        var xs = interSite(e);
+        if (xs) { parts.push(xs); } else if (e.bundle && !/^\d+ link$/.test(e.bundle)) { parts.push(shortPort(e.bundle)); }
+        parts.push(e.speed_label);
         if (e.util != null) { parts.push(pct(e.util)); }
         return parts.join(' · ');
+    }
+    // Siteler arası link: iki uç farklı kutuda (gruplu görünümde) ve ikisi de Pharus cihazı
+    function interSite(e) {
+        if (S.view === 'free' || S.groupBy === 'none' || e.external || isManual()) { return ''; }
+        var a = nodeById(e.source), b = nodeById(e.target);
+        if (!a || !b || !a._g || !b._g || a._g === b._g) { return ''; }
+        return siteShort(a._g) + '↔' + siteShort(b._g);
+    }
+    function siteShort(g) {
+        var nm = String(groupName(g) || ''), p = nm.split(/\s+[·|\/-]\s+/);
+        nm = p[p.length - 1] || nm;
+        return nm.length > 14 ? nm.slice(0, 13) + '…' : nm;
     }
     function shortPort(p) {
         return String(p || '')
@@ -305,8 +338,28 @@
             .replace(/^TenGigabitEthernet/i, 'Te').replace(/^GigabitEthernet/i, 'Gi').replace(/^FastEthernet/i, 'Fa')
             .replace(/^Ethernet/i, 'Et').replace(/^Management/i, 'Ma');
     }
-    function vendorIcon(n) { return S.iconStyle === 'vendor' && !n.external && n.icon; }
+    function cardMode() { return S.iconStyle === 'card' && !(S.map && S.map.mode === 'manual'); }
+    var KIND_SHORT = { switch: 'SW', l3switch: 'SW', router: 'RT', firewall: 'FW', lb: 'LB', server: 'SRV', hypervisor: 'HV', storage: 'STG', ap: 'AP', cloud: 'ISP', generic: 'DEV' };
+    function kindShort(n) { return n.layer === 'OOB' && (n.kind === 'switch' || n.kind === 'generic') ? 'OOB' : (KIND_SHORT[n.kind] || 'DEV'); }
+    function clip(s, max) { s = String(s || ''); return s.length > max ? s.slice(0, max - 1) + '…' : s; }
+    // Kart görünümü: tip rozeti + ad + IP + durum noktası; Cytoscape HTML çizemediği için SVG resim
+    function cardUri(n) {
+        var t = theme(), st = n.external ? 'external' : n.status;
+        var dot = { up: t.ok, warning: t.warn, critical: t.crit, down: t.crit, degraded: t.warn, maintenance: C.accent }[st] || t.dim;
+        var border = st === 'critical' || st === 'down' ? t.cardCrit : (st === 'warning' || st === 'degraded' ? t.cardWarn : t.cardBorder);
+        var ip = n.ip && n.ip !== n.name ? n.ip : (n.external ? 'Pharus dışı' : '');
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + CARD_W * 2 + '" height="' + CARD_H * 2 + '" viewBox="0 0 ' + CARD_W + ' ' + CARD_H + '">' +
+            '<rect x="0.5" y="0.5" width="' + (CARD_W - 1) + '" height="' + (CARD_H - 1) + '" rx="10" fill="' + t.cardBg + '" stroke="' + border + '"' + (n.external ? ' stroke-dasharray="4 3"' : '') + '/>' +
+            '<rect x="10" y="12" width="24" height="24" rx="6" fill="' + t.kindBg + '"/>' +
+            '<text x="22" y="27.5" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="9" font-weight="500" fill="' + t.kindText + '">' + esc(kindShort(n)) + '</text>' +
+            '<text x="40" y="21" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="600" fill="' + (n.external ? t.label2 : t.label) + '">' + esc(clip(n.name, 18)) + '</text>' +
+            '<text x="40" y="35" font-family="JetBrains Mono, ui-monospace, Menlo, Consolas, monospace" font-size="10" fill="' + t.cardMuted + '">' + esc(clip(ip, 19)) + '</text>' +
+            '<circle cx="' + (CARD_W - 14) + '" cy="24" r="4" fill="' + dot + '"/></svg>';
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+    function vendorIcon(n) { return S.iconStyle === 'vendor' && !n.external && !n.kind_manual && n.icon; } // elle seçilen simge üretici logosunu ezer
     function nodeIcon(n) {
+        if (cardMode()) { return cardUri(n); }
         if (vendorIcon(n)) { return n.icon; }
         return window.PharusIcons ? window.PharusIcons.uri(n.kind || 'generic', n.external ? 'external' : n.status) : '';
     }
@@ -320,7 +373,8 @@
         if (e.count > 1) { c.push('bundle'); }
         var a = nodeById(e.source), b = nodeById(e.target);
         if (S.view !== 'free' && a && b && a.layer === b.layer && a._g === b._g) { c.push('samerow'); }
-        if (S.allLabels || e.state !== 'up' || e.count > 1) { c.push('lbl'); }
+        if (interSite(e)) { c.push('xsite'); }
+        if (S.allLabels || e.state !== 'up' || e.count > 1 || interSite(e)) { c.push('lbl'); }
         if (hasFlow(e)) { c.push('flow'); }
         return c.join(' ');
     }
@@ -340,6 +394,11 @@
     function hasFlow(e) {
         return S.flow && !e.oob && !e.l3 && e.media !== 'virtual' && e.media !== 'wireless' && e.state !== 'down' && e.state !== 'degraded' &&
             e.util != null && ((e.bps_fwd || 0) + (e.bps_rev || 0)) > 0;
+    }
+    function edgeData(e) {
+        var d = Object.assign({ id: e.id, source: e.source, target: e.target, label: edgeLabel(e), w: edgeWidth(e) }, flowData(e));
+        if (interSite(e)) { d.fc = theme().site; }
+        return d;
     }
     function flowData(e) {
         var f = e.bps_fwd || 0, r = e.bps_rev || 0;
@@ -399,7 +458,7 @@
             els.push({
                 group: 'nodes',
                 data: { id: id, label: nodeLabel(n), status: n.status, icon: nodeIcon(n), parent: compound ? 'site:' + n._g : undefined },
-                classes: 's-' + n.status + (n.external ? ' external' : '') + (S.ego === id ? ' ego' : '') + (vendorIcon(n) ? ' vendor' : '')
+                classes: 's-' + n.status + (n.external ? ' external' : '') + (S.ego === id ? ' ego' : '') + (cardMode() ? ' card' : (vendorIcon(n) ? ' vendor' : ''))
             });
         });
         if (compound) {
@@ -410,21 +469,23 @@
             });
         }
         vis.edges.forEach(function (e) {
-            els.push({ group: 'edges', data: Object.assign({ id: e.id, source: e.source, target: e.target, label: edgeLabel(e), w: edgeWidth(e) }, flowData(e)), classes: edgeClasses(e) });
+            els.push({ group: 'edges', data: edgeData(e), classes: edgeClasses(e) });
         });
         return els;
     }
 
     // Tema renkleri (Cytoscape çizimi CSS değişkenlerini okuyamaz)
     var TH = {
-        light: { label: '#17212F', label2: '#5B6B80', textBg: '#FBFCFD', link: '#3F86C6', site: '#1787C9', siteBg: '#1787C9', siteBgOp: 0.035, siteBorder: '#C5D3E2',
+        light: { label: '#17212F', label2: '#5B6B80', textBg: '#FBFCFD', link: '#3DA35A', site: '#1787C9', siteBg: '#1787C9', siteBgOp: 0.035, siteBorder: '#C5D3E2',
             edgeText: '#3C4A5C', edgeTextBg: '#FFFFFF', edgeTextBorder: '#D3DAE3', ext: '#A3AFBF', oob: '#AEB8C6', l3: '#8FA3C0', canvas: '#FBFCFD',
-            warnBg: '#FDF1DD', critBg: '#FCE7E6', warnText: '#A86400', critText: '#B42318', vendorBg: '#FFFFFF', vendorBorder: '#D3DAE3', note: '#FFF6CC', noteBorder: '#E9D47A', noteText: '#5B4A00' },
-        dark: { label: '#E8EEF7', label2: '#9AA9BE', textBg: '#0C1522', link: '#4C8DD0', site: '#5DB6EA', siteBg: '#3BA3E0', siteBgOp: 0.05, siteBorder: '#263652',
-            edgeText: '#BCC8D8', edgeTextBg: '#0C1522', edgeTextBorder: '#263652', ext: '#55657E', oob: '#3E4D66', l3: '#7F93B0', canvas: '#0C1522',
-            warnBg: '#3A2C14', critBg: '#3A1A1E', warnText: '#FFD49A', critText: '#FFB4B2', vendorBg: '#E8EEF7', vendorBorder: '#263652', note: '#3A3416', noteBorder: '#6B5E20', noteText: '#F5E7A6' }
+            warnBg: '#FDF1DD', critBg: '#FCE7E6', warnText: '#A86400', critText: '#B42318', vendorBg: '#FFFFFF', vendorBorder: '#D3DAE3', note: '#FFF6CC', noteBorder: '#E9D47A', noteText: '#5B4A00',
+            ok: '#2E9E4F', warn: '#E8930C', crit: '#DD3B37', dim: '#9AA6B5', cardBg: '#FFFFFF', cardBorder: '#D3DAE3', cardWarn: '#E8B15C', cardCrit: '#E7908D', kindBg: '#E6F2FA', kindText: '#0F6FA8', cardMuted: '#6B7A8D' },
+        dark: { label: '#E6EDF7', label2: '#A7B3C7', textBg: '#0B1220', link: '#4FAF5A', site: '#5DB6EA', siteBg: '#1787C9', siteBgOp: 0.04, siteBorder: '#2C3B55',
+            edgeText: '#A7B3C7', edgeTextBg: '#0B1220', edgeTextBorder: '#24324A', ext: '#55657E', oob: '#3A4A66', l3: '#7F93B0', canvas: '#0E1626',
+            warnBg: '#3A2C14', critBg: '#3A1A1E', warnText: '#FFD49A', critText: '#FFB4B2', vendorBg: '#E8EEF7', vendorBorder: '#263652', note: '#3A3416', noteBorder: '#6B5E20', noteText: '#F5E7A6',
+            ok: '#4FAF5A', warn: '#F2A93B', crit: '#F0524F', dim: '#5E6B82', cardBg: '#121C2E', cardBorder: '#24324A', cardWarn: '#7A5A22', cardCrit: '#8A3236', kindBg: '#17233A', kindText: '#8FCDF2', cardMuted: '#8A97AD' }
     };
-    function theme() { return TH[S.theme] || TH.light; }
+    function theme() { return TH[S.theme] || TH.dark; }
     function styleFor() {
         var t = theme(), sz = S.iconStyle === 'iso' ? 60 : 46, round = S.iconStyle === 'type';
         return [
@@ -438,17 +499,23 @@
                 'text-border-width': 1, 'text-border-color': t.edgeTextBorder, 'text-border-opacity': 1,
                 'underlay-shape': round ? 'ellipse' : 'round-rectangle', 'underlay-padding': 0, 'underlay-opacity': 0, 'z-index': 10
             } },
-            { selector: 'node.s-warning', style: { 'underlay-color': C.warn, 'underlay-opacity': 0.16, 'underlay-padding': 7 } },
-            { selector: 'node.s-critical, node.s-down', style: { 'underlay-color': C.crit, 'underlay-opacity': 0.18, 'underlay-padding': 8 } },
+            { selector: 'node.s-warning', style: { 'underlay-color': t.warn, 'underlay-opacity': 0.16, 'underlay-padding': 7 } },
+            { selector: 'node.s-critical, node.s-down', style: { 'underlay-color': t.crit, 'underlay-opacity': 0.18, 'underlay-padding': 8 } },
             { selector: 'node.external', style: { 'width': sz - 8, 'height': sz - 8, 'color': t.label2, 'font-weight': 500 } },
             { selector: 'node.ego', style: { 'width': sz + 16, 'height': sz + 16, 'underlay-color': C.accent, 'underlay-opacity': 0.18, 'underlay-padding': 10, 'font-size': 13 } },
             { selector: 'node.vendor', style: { 'shape': 'round-rectangle', 'underlay-shape': 'round-rectangle', 'background-opacity': 1, 'background-color': t.vendorBg, 'border-width': 1, 'border-color': t.vendorBorder,
                 'background-fit': 'none', 'background-width': '68%', 'background-height': '68%', 'width': 52, 'height': 52 } },
+            { selector: 'node.card', style: {
+                'shape': 'round-rectangle', 'corner-radius': 10, 'width': CARD_W, 'height': CARD_H, 'label': '', 'background-opacity': 0,
+                'background-fit': 'cover', 'background-image-containment': 'over', 'underlay-shape': 'round-rectangle', 'underlay-opacity': 0, 'underlay-padding': 0
+            } },
+            { selector: 'node.card.ego', style: { 'width': CARD_W, 'height': CARD_H, 'border-width': 2, 'border-color': C.accent, 'underlay-color': C.accent, 'underlay-opacity': 0.2, 'underlay-padding': 4 } },
+            { selector: 'node.card:selected', style: { 'border-width': 2, 'border-color': '#3BA3E0', 'underlay-color': '#3BA3E0', 'underlay-opacity': 0.25, 'underlay-padding': 4 } },
             { selector: 'node.site', style: {
                 'shape': 'round-rectangle', 'background-color': t.siteBg, 'background-opacity': t.siteBgOp, 'background-image': 'none',
-                'border-width': 1, 'border-style': 'solid', 'border-color': t.siteBorder, 'padding': 30, 'corner-radius': 14,
-                'label': 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 24,
-                'color': t.site, 'font-size': 12, 'font-weight': 700, 'text-wrap': 'none', 'line-height': 1, 'text-background-opacity': 0, 'text-border-width': 0,
+                'border-width': 1, 'border-style': 'dashed', 'border-dash-pattern': [6, 4], 'border-color': t.siteBorder, 'padding': 30, 'corner-radius': 14,
+                'label': 'data(label)', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 22,
+                'color': t.site, 'font-size': 11, 'font-weight': 600, 'text-wrap': 'none', 'line-height': 1, 'text-background-opacity': 0, 'text-border-width': 0,
                 'underlay-opacity': 0
             } },
             { selector: 'node:selected', style: { 'underlay-color': C.accent, 'underlay-opacity': 0.22, 'underlay-padding': 9, 'overlay-opacity': 0 } },
@@ -472,12 +539,18 @@
             { selector: 'edge.m-wireless', style: { 'line-style': 'dotted', 'line-dash-pattern': [2, 5], 'line-outline-width': 0 } },
             { selector: 'edge.m-virtual', style: { 'line-style': 'dashed', 'line-dash-pattern': [14, 6], 'line-color': t.l3, 'line-outline-width': 0 } },
             { selector: 'edge.flow', style: { 'line-color': 'data(fc)' } },
+            { selector: 'edge.xsite', style: { 'line-color': t.site, 'line-style': 'dashed', 'line-dash-pattern': [10, 6], 'line-outline-width': 0, 'color': t.site, 'text-border-color': t.site === '#5DB6EA' ? '#2C5878' : '#9CC8E6' } },
             { selector: 'edge.l3', style: { 'line-color': t.l3, 'line-style': 'dashed', 'line-dash-pattern': [2, 5], 'width': 2 } },
             { selector: 'edge.oob', style: { 'line-color': t.oob, 'line-style': 'dotted', 'width': 1.5 } },
-            { selector: 'edge.st-warning', style: { 'line-color': C.warn, 'line-style': 'solid', 'color': t.warnText, 'text-border-color': C.warn, 'text-background-color': t.warnBg } },
-            { selector: 'edge.st-critical', style: { 'line-color': C.crit, 'line-style': 'solid', 'color': t.critText, 'text-border-color': C.crit, 'text-background-color': t.critBg } },
-            { selector: 'edge.st-degraded', style: { 'line-color': C.warn, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': t.warnText, 'text-border-color': C.warn, 'text-background-color': t.warnBg } },
-            { selector: 'edge.st-down', style: { 'line-color': C.crit, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': t.critText, 'text-border-color': C.crit, 'text-background-color': t.critBg } },
+            { selector: 'edge.st-warning', style: { 'line-color': t.warn, 'line-style': 'solid', 'color': t.warnText, 'text-border-color': t.warn, 'text-background-color': t.warnBg } },
+            { selector: 'edge.st-critical', style: { 'line-color': t.crit, 'line-style': 'solid', 'color': t.critText, 'text-border-color': t.crit, 'text-background-color': t.critBg } },
+            { selector: 'edge.st-degraded', style: { 'line-color': t.warn, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': t.warnText, 'text-border-color': t.warn, 'text-background-color': t.warnBg } },
+            { selector: 'edge.st-down', style: { 'line-color': t.crit, 'line-style': 'dashed', 'line-dash-pattern': [6, 6], 'color': t.critText, 'text-border-color': t.crit, 'text-background-color': t.critBg } },
+            // Port-channel / MLAG: iki paralel çizgi (renkli alt katman + ortada zemin renginde ince çizgi)
+            { selector: 'edge.bundle', style: { 'line-color': t.canvas, 'width': 2, 'line-outline-width': 0, 'underlay-color': t.link, 'underlay-opacity': 1, 'underlay-padding': 2.5 } },
+            { selector: 'edge.bundle.st-warning, edge.bundle.st-degraded', style: { 'underlay-color': t.warn } },
+            { selector: 'edge.bundle.st-critical, edge.bundle.st-down', style: { 'underlay-color': t.crit } },
+            { selector: 'edge.bundle.flow', style: { 'underlay-color': 'data(fc)' } },
             { selector: 'edge:selected', style: { 'underlay-color': C.accent, 'underlay-opacity': 0.25, 'underlay-padding': 5, 'overlay-opacity': 0 } },
             { selector: '.faded', style: { 'opacity': 0.14 } },
             { selector: 'edge.path', style: { 'line-color': C.accent, 'z-index': 20 } },
@@ -491,6 +564,8 @@
         $('pt-side-edit').hidden = !on || !window.PTEditor || !window.PTEditor.editing();
         if (on && $('pt-side-edit').hidden) { $('pt-side-view').hidden = false; }
         $('pt-edbar').hidden = !on;
+        $('pt-app').classList.toggle('is-manual', !!on);
+        if (on) { drawLayerMarks(); }
         if (!on) { $('pt-empty-hint').hidden = true; $('pt-app').classList.remove('is-linking', 'is-drawing-view'); }
     }
 
@@ -538,11 +613,42 @@
         }
         bindEvents(cy);
         startFlow();
+        drawLayerMarks();
         setDirty(false);
         showPanel();
         if (!vis.edges.length && !Object.keys(vis.nodes).length) {
             $('pt-panel').innerHTML = '<div class="pt-empty">Bu filtrelerle gösterilecek cihaz yok.</div>';
         }
+    }
+
+    // ---------- Katman etiketleri: her katman satırının solunda (ISP, EDGE, FW, CORE…) ----------
+    var LAYER_SHORT = { External: 'ISP', Edge: 'EDGE', Firewall: 'FW', Core: 'CORE', Distribution: 'DAĞITIM', Cloud: 'CLOUD', Access: 'ERİŞİM', Server: 'SUNUCU', OOB: 'OOB' };
+    var marksRaf = 0;
+    function drawLayerMarks() {
+        if (marksRaf) { return; }
+        marksRaf = requestAnimationFrame(function () {
+            marksRaf = 0;
+            var box = $('pt-layers'), cy = S.cy;
+            if (!box) { return; }
+            if (!cy || isManual() || S.view !== 'layered' || !S.layerOf || cy.zoom() < 0.22) { box.innerHTML = ''; return; }
+            var rows = {};
+            cy.nodes(':childless').forEach(function (n) {
+                var m = S.layerOf[n.id()];
+                if (!m) { return; }
+                var p = n.position(), r = rows[m.row] = rows[m.row] || { minX: Infinity, layers: {} };
+                r.minX = Math.min(r.minX, p.x);
+                (r.layers[m.layer] = r.layers[m.layer] || []).push(p.y);
+            });
+            var z = cy.zoom(), pan = cy.pan(), half = (cardMode() ? CARD_W : 60) / 2, pad = S.groupBy === 'none' ? 0 : 30, html = '';
+            Object.keys(rows).forEach(function (k) {
+                var r = rows[k], x = (r.minX - half - pad - 12) * z + pan.x;
+                Object.keys(r.layers).forEach(function (l) {
+                    var ys = r.layers[l].sort(function (a, b) { return a - b; }), y = ys[Math.floor(ys.length / 2)] * z + pan.y;
+                    html += '<span style="left:' + Math.round(Math.max(40, x)) + 'px;top:' + Math.round(y) + 'px">' + esc(LAYER_SHORT[l] || l) + '</span>';
+                });
+            });
+            box.innerHTML = html;
+        });
     }
 
     // Çok site varken her şeye sığdırınca yazılar okunmaz: o durumda en büyük siteye yakınlaş
@@ -569,12 +675,14 @@
             var n = vis.nodes[id], el = cy.getElementById(id);
             if (!el.length) { return; }
             el.data({ label: nodeLabel(n), icon: nodeIcon(n) });
-            el.classes('s-' + n.status + (n.external ? ' external' : '') + (vendorIcon(n) ? ' vendor' : '') + (S.ego === n.id ? ' ego' : '') + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
+            el.classes('s-' + n.status + (n.external ? ' external' : '') + (cardMode() ? ' card' : (vendorIcon(n) ? ' vendor' : '')) + (S.ego === n.id ? ' ego' : '') + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
         });
         vis.edges.forEach(function (e) {
             var el = cy.getElementById(e.id);
             if (!el.length) { return; }
-            el.data(Object.assign({ label: edgeLabel(e), w: edgeWidth(e) }, flowData(e)));
+            var ed = edgeData(e);
+            delete ed.id; delete ed.source; delete ed.target;
+            el.data(ed);
             el.classes(edgeClasses(e) + (el.hasClass('faded') ? ' faded' : '') + (el.hasClass('path') ? ' path' : ''));
         });
         showPanel();
@@ -601,6 +709,8 @@
         cy.on('mouseout', 'edge', function (ev) { ev.target.removeClass('hover'); });
         cy.on('mouseover', 'node', function (ev) { if (!ev.target.hasClass('site')) { $('pt-cy').style.cursor = 'pointer'; } });
         cy.on('mouseout', 'node', function () { $('pt-cy').style.cursor = ''; });
+        cy.on('viewport', drawLayerMarks);
+        cy.on('position', 'node', drawLayerMarks);
         cy.on('dragfree', 'node', function () { if (S.map) { markMapDirty(); } else if (cfg.canEdit) { setDirty(true); } });
     }
 
@@ -691,6 +801,24 @@
         });
         var hb = p.querySelector('[data-hide]');
         if (hb) { hb.addEventListener('click', function () { S.hidden[hb.getAttribute('data-hide')] = true; S.selected = null; markMapDirty(); render(true); renderChrome(); }); }
+        var ks = p.querySelector('[data-kind-for]');
+        if (ks) {
+            ks.addEventListener('change', function () {
+                var id = ks.getAttribute('data-kind-for'), kind = ks.value || null;
+                ks.disabled = true;
+                api('POST', cfg.iconUrl, { id: id, kind: kind }).then(function () {
+                    var n = nodeById(id);
+                    if (n) {
+                        n.kind_auto = n.kind_auto || n.kind;
+                        n.kind = kind || n.kind_auto; n.kind_manual = !!kind;
+                        var el = S.cy && S.cy.getElementById(id);
+                        if (el && el.length) { el.data('icon', nodeIcon(n)); el.toggleClass('vendor', !cardMode() && !!vendorIcon(n)); }
+                    }
+                    renderChrome(); showPanel();
+                    notify(kind ? 'Simge değiştirildi' : 'Simge otomatiğe döndü', 'success');
+                }).catch(function (e) { ks.disabled = false; notify('Simge kaydedilemedi: ' + e.message, 'error'); });
+            });
+        }
         var eb = p.querySelector('[data-ego]');
         if (eb) { eb.addEventListener('click', function () { enterEgo(eb.getAttribute('data-ego')); }); }
         var tb = p.querySelector('[data-trace]');
@@ -702,7 +830,8 @@
     }
 
     function nodePanel(n) {
-        var h = '<div class="pt-ph">' + (window.PharusIcons ? '<span class="pt-kind">' + window.PharusIcons.svg(n.kind, n.external ? 'external' : null, 42) + '</span>' : '') +
+        var head = cardMode() || !window.PharusIcons ? '<span class="pt-kind-t">' + esc(kindShort(n)) + '</span>' : '<span class="pt-kind">' + window.PharusIcons.svg(n.kind, n.external ? 'external' : null, 42) + '</span>';
+        var h = '<div class="pt-ph">' + head +
             '<div class="pt-ph-main"><h2>' + esc(n.name) + '</h2><div class="pt-muted">' + esc(n.hardware || (n.external ? 'LLDP/CDP ile görülen, Pharus\'ta izlenmeyen cihaz' : '')) + '</div></div>' +
             '<span class="pt-badge-s st-' + esc(n.status) + '">' + esc(stateText(n.status)) + '</span></div>';
         h += '<dl class="pt-dl">';
@@ -710,7 +839,14 @@
         if (n.os || n.version) { h += '<dt>OS</dt><dd>' + esc([n.os, n.version].filter(Boolean).join(' ')) + '</dd>'; }
         h += '<dt>Lokasyon</dt><dd>' + esc(n.location || 'Lokasyonsuz') + '</dd>';
         h += '<dt>Katman</dt><dd>' + esc(layerName(n.layer)) + '</dd>';
-        if (window.PharusIcons) { h += '<dt>Tip</dt><dd>' + esc(window.PharusIcons.labels[n.kind] || n.kind) + '</dd>'; }
+        if (window.PharusIcons && cfg.canEdit && !isManual()) {
+            // Yönetici simgeyi seçebilir (herkes için); "Otomatik" tahmine döner
+            var L = window.PharusIcons.labels, auto = n.kind_auto || n.kind;
+            h += '<dt><label for="pt-kind-sel">Simge</label></dt><dd><select id="pt-kind-sel" class="pt-select pt-select-sm" data-kind-for="' + esc(n.id) + '">' +
+                '<option value=""' + (n.kind_manual ? '' : ' selected') + '>Otomatik · ' + esc(L[auto] || auto) + '</option>' +
+                window.PharusIcons.kinds.map(function (k) { return '<option value="' + k + '"' + (n.kind_manual && n.kind === k ? ' selected' : '') + '>' + esc(L[k]) + '</option>'; }).join('') +
+                '</select></dd>';
+        } else if (window.PharusIcons) { h += '<dt>Tip</dt><dd>' + esc(window.PharusIcons.labels[n.kind] || n.kind) + (n.kind_manual ? ' <span class="pt-muted">(elle)</span>' : '') + '</dd>'; }
         if (!n.external && n.groups) {
             var gl = (S.data.groups || []).filter(function (g) { return n.groups.indexOf(g.id) >= 0; }).map(function (g) { return g.name; });
             h += '<dt>Gruplar</dt><dd>' + esc(gl.join(', ') || 'Grupsuz') + '</dd>';
@@ -725,12 +861,12 @@
             var other = nodeById(e.source === n.id ? e.target : e.source);
             var m = e.members[0] || {};
             var mine = e.source === n.id ? m.local_port : m.remote_port, theirs = e.source === n.id ? m.remote_port : m.local_port;
-            var sp = (mediaTag(e) ? mediaTag(e) + ' ' : '') + e.speed_label;
-            var ports = e.count > 1 ? (e.bundle || e.count + ' link') + ' · ' + sp : (mine + ' ↔ ' + theirs + ' · ' + sp);
-            var right = e.state === 'down' ? 'DOWN' : e.state === 'degraded' ? e.up_count + '/' + e.count : (e.oob ? 'yönetim' : pct(e.util));
-            h += '<div class="pt-nb" data-edge="' + esc(e.id) + '"><span class="pt-dot s-' + (e.oob && e.state === 'up' ? 'oob' : esc(e.state)) + '"></span>' +
+            var ports = e.count > 1 ? shortPort(e.bundle && !/^\d+ link$/.test(e.bundle) ? e.bundle : e.count + ' link') + ' · ' + e.speed_label : (shortPort(mine) + ' ↔ ' + shortPort(theirs) + ' · ' + e.speed_label);
+            var right = e.state === 'down' ? 'DOWN' : e.state === 'degraded' ? e.up_count + '/' + e.count : (e.oob ? '—' : pct(e.util));
+            var uc = e.oob && e.state === 'up' ? 'oob' : e.state;
+            h += '<div class="pt-nb" data-edge="' + esc(e.id) + '"><span class="pt-dot s-' + esc(uc) + '"></span>' +
                 '<span class="pt-nb-main"><span class="pt-nb-name">' + esc(other.name) + '</span><span class="pt-mono pt-muted">' + esc(ports) + '</span></span>' +
-                '<span class="pt-mono">' + esc(right) + '</span></div>';
+                '<span class="pt-mono pt-u-' + esc(uc) + '">' + esc(right) + '</span></div>';
         });
         if (n.location_mismatch) {
             h += '<div class="pt-alert">Lokasyon kaydı "' + esc(n.location || 'boş') + '", ancak bağlı olduğu cihazların çoğu "' + esc(n.location_mismatch) + '" lokasyonunda. Kaydı kontrol edin.</div>';
@@ -739,7 +875,8 @@
         if (n.status === 'down') { h += '<div class="pt-alert is-crit">Cihaz erişilemiyor (Pharus: down).</div>'; }
         else if (problems.length) {
             h += '<div class="pt-alert' + (problems.some(function (e) { return e.state === 'down' || e.state === 'critical'; }) ? ' is-crit' : '') + '">' +
-                problems.length + ' linkte sorun var: ' + problems.map(function (e) { return esc(nodeById(e.source === n.id ? e.target : e.source).name) + ' (' + esc(stateText(e.state)) + ')'; }).join(', ') + '</div>';
+                problems.slice(0, 6).map(function (e) { return '<p>' + esc(problemText(e, n.id)) + '</p>'; }).join('') +
+                (problems.length > 6 ? '<p>+ ' + (problems.length - 6) + ' link daha</p>' : '') + '</div>';
         }
         h += '<div class="pt-actions">';
         if (n.url) { h += '<a class="pt-btn pt-btn-primary" href="' + esc(n.url) + '">Cihaz sayfası</a>'; }
@@ -748,6 +885,19 @@
         if (S.ego !== n.id) { h += '<button type="button" class="pt-btn pt-btn-ghost" data-hide="' + esc(n.id) + '" title="Bu görünümden / haritadan çıkar">Haritadan çıkar</button>'; }
         h += '</div>';
         return h;
+    }
+    // "Et3/1 ↔ ARYA-CLOUD-FW port9: doluluk %82 (eşik %70)." gibi tek satırlık açıklama
+    function problemText(e, fromId) {
+        var mine = e.source === fromId, other = nodeById(mine ? e.target : e.source) || { name: '?' };
+        var down = e.members.filter(function (m) { return !m.up; }), m = (down[0] || e.members[0] || {});
+        var lp = shortPort(mine ? m.local_port : m.remote_port), rp = shortPort(mine ? m.remote_port : m.local_port);
+        var where = (e.count > 1 && e.bundle && !/^\d+ link$/.test(e.bundle) ? shortPort(e.bundle) : lp) + ' ↔ ' + other.name + (e.count > 1 ? '' : ' ' + rp);
+        var th = S.data.thresholds;
+        if (e.state === 'down') { return where + (e.down_since ? ' ' + sureUzun(e.down_since) + ' down.' : ' down.'); }
+        if (e.state === 'degraded') {
+            return where + ': ' + (e.count - e.up_count) + '/' + e.count + ' üye down (' + down.map(function (x) { return shortPort(mine ? x.local_port : x.remote_port); }).join(', ') + ').';
+        }
+        return where + ': doluluk ' + pct(e.util) + ' (eşik %' + (e.state === 'critical' ? th.critical : th.warning) + ').';
     }
     function rank(s) { return { down: 5, critical: 4, degraded: 3, warning: 2, up: 0 }[s] || 0; }
     function layerName(l) {
@@ -817,12 +967,14 @@
     }
 
     // ---------- Üst bölüm ----------
+    var CHIP_MAX = 5;
     function renderChrome() {
         var d = S.data, s = d.summary;
-        $('pt-sub').textContent = (d.sources || ['LLDP/CDP']).join(' + ') + ' komşulukları · güncellendi ' + timeAgo(d.generated_at) + ' · ' + cfg.refresh + ' sn\'de bir yenilenir';
+        $('pt-sub').textContent = (d.sources || ['LLDP/CDP']).join(' + ').replace('LLDP/CDP', 'LLDP / CDP') + ' komşulukları · ' +
+            (d.discovered_at ? 'son keşif ' + timeAgo(new Date(d.discovered_at * 1000).toISOString()) : 'güncellendi ' + timeAgo(d.generated_at)) +
+            (d.discovered_stale ? ' · ' + d.discovered_stale + ' cihazın keşfi 2 günden eski' : '');
         document.querySelectorAll('.pt-thr-warn').forEach(function (el) { el.textContent = d.thresholds.warning; });
         document.querySelectorAll('.pt-thr-crit').forEach(function (el) { el.textContent = d.thresholds.critical; });
-        var sitesBox = $('pt-sites');
         var linkedIds = {};
         d.edges.forEach(function (e) { linkedIds[e.source] = 1; linkedIds[e.target] = 1; });
         var counts = {};
@@ -831,22 +983,32 @@
             if (!S.showIsolated && !linkedIds[n.id]) { return; }
             groupKeys(n).forEach(function (k) { counts[k] = (counts[k] || 0) + 1; });
         });
-        $('pt-group-label').textContent = { group: 'Cihaz grupları', cluster: 'Bağlantı kümeleri', location: 'Lokasyonlar', none: 'Tüm ağ' }[S.groupBy];
-        var q = (S.groupFilter || '').toLocaleLowerCase('tr');
+        var none = S.groupBy === 'none';
+        $('pt-group-label').textContent = { group: 'Site', cluster: 'Küme', location: 'Lokasyon', none: '' }[S.groupBy];
+        $('pt-group-label').hidden = none;
         var list = groupList().filter(function (st) { return counts[st.id] && st.id !== '_all'; })
             .sort(function (a, b) {
                 var la = a.id === 'g0' || a.id === '__none', lb = b.id === 'g0' || b.id === '__none';
                 return (la - lb) || counts[b.id] - counts[a.id] || a.name.localeCompare(b.name, 'tr');
             });
-        var shown = q ? list.filter(function (st) { return st.name.toLocaleLowerCase('tr').indexOf(q) >= 0; }) : list;
-        var html = shown.map(function (st) {
+        function groupButton(st, cls) {
             var on = !S.sitesOff[st.id];
-            return '<button type="button" class="pt-g' + (on ? ' is-on' : '') + '" data-site="' + esc(st.id) + '" aria-pressed="' + on + '" title="Tık: göster/gizle · Alt+tık: yalnızca bu grup">' +
-                '<span class="cb"></span><span class="nm">' + esc(st.name) + '</span>' + (st.problems ? '<span class="pb">' + st.problems + '</span>' : '') + '<span class="ct">' + counts[st.id] + '</span></button>';
-        }).join('');
-        if (!shown.length) { html = '<div class="pt-muted" style="padding:8px">' + (q ? 'Eşleşen grup yok.' : 'Grup yok.') + '</div>'; }
-        sitesBox.innerHTML = html;
-        sitesBox.querySelectorAll('[data-site]').forEach(function (b) {
+            return '<button type="button" class="' + cls + (on ? ' is-on' : '') + '" data-site="' + esc(st.id) + '" aria-pressed="' + on + '" title="' + esc(st.name) + ' · ' + counts[st.id] + ' cihaz — Tık: göster/gizle · Alt+tık: yalnızca bu">' +
+                (cls === 'pt-g' ? '<span class="cb"></span><span class="nm">' + esc(st.name) + '</span>' + (st.problems ? '<span class="pb">' + st.problems + '</span>' : '') + '<span class="ct">' + counts[st.id] + '</span>'
+                    : esc(st.name) + (st.problems ? ' <span class="pb">' + st.problems + '</span>' : '')) + '</button>';
+        }
+        // Satırda en kalabalık gruplar; geri kalanı "+N" menüsünde aranabilir listede
+        var chips = none ? [] : list.slice(0, CHIP_MAX);
+        $('pt-sites').innerHTML = chips.map(function (st) { return groupButton(st, 'pt-chip'); }).join('');
+        var more = $('pt-groups-more'), rest = list.length - chips.length;
+        more.hidden = none || list.length <= CHIP_MAX;
+        var offCount = list.filter(function (st) { return S.sitesOff[st.id]; }).length;
+        more.innerHTML = (rest > 0 ? '+' + rest + ' diğer' : 'Tümü') + (offCount ? ' · ' + offCount + ' gizli' : '') + ' <span class="pt-caret">▾</span>';
+        var q = (S.groupFilter || '').toLocaleLowerCase('tr');
+        var shown = q ? list.filter(function (st) { return st.name.toLocaleLowerCase('tr').indexOf(q) >= 0; }) : list;
+        $('pt-glist').innerHTML = shown.length ? shown.map(function (st) { return groupButton(st, 'pt-g'); }).join('')
+            : '<div class="pt-muted" style="padding:8px">' + (q ? 'Eşleşen grup yok.' : 'Grup yok.') + '</div>';
+        document.querySelectorAll('#pt-sites [data-site], #pt-glist [data-site]').forEach(function (b) {
             b.addEventListener('click', function (ev) {
                 var id = b.getAttribute('data-site');
                 if (ev.altKey || ev.metaKey) { // yalnızca bu grup
@@ -863,11 +1025,11 @@
                 return '<span>' + window.PharusIcons.svg(k, null, 26) + esc(window.PharusIcons.labels[k]) + '</span>';
             }).join('');
         }
-        var c = '<span class="pt-counter"><i></i><b>' + (s.devices - s.devices_down) + '</b>/' + s.devices + ' cihaz up</span><span class="pt-counter"><b>' + s.links + '</b> link</span>';
-        if (s.devices_down) { c += '<span class="pt-counter is-crit"><i></i><b>' + s.devices_down + '</b> cihaz down</span>'; }
-        if (s.edges_down) { c += '<span class="pt-counter is-crit"><i></i><b>' + s.edges_down + '</b> link down</span>'; }
-        if (s.edges_degraded) { c += '<span class="pt-counter is-warn"><i></i><b>' + s.edges_degraded + '</b> eksik bundle</span>'; }
-        if (s.edges_high_util) { c += '<span class="pt-counter is-warn"><i></i><b>' + s.edges_high_util + '</b> yüksek doluluk</span>'; }
+        var c = '<span class="pt-counter"><b>' + s.devices + '</b> cihaz</span><span class="pt-counter"><b>' + s.links + '</b> link</span>';
+        if (s.devices_down) { c += '<span class="pt-counter is-crit"><b>' + s.devices_down + '</b> cihaz down</span>'; }
+        if (s.edges_down) { c += '<span class="pt-counter is-crit"><b>' + s.edges_down + '</b> link down</span>'; }
+        if (s.edges_degraded) { c += '<span class="pt-counter is-warn"><b>' + s.edges_degraded + '</b> eksik bundle</span>'; }
+        if (s.edges_high_util) { c += '<span class="pt-counter is-warn"><b>' + s.edges_high_util + '</b> yüksek doluluk</span>'; }
         $('pt-counters').innerHTML = c;
     }
 
@@ -926,7 +1088,12 @@
         b.addEventListener('click', function () {
             if (S.view === b.getAttribute('data-view')) { return; }
             if (S.dirty && !window.confirm('Kaydedilmemiş yerleşim değişiklikleri kaybolacak. Devam edilsin mi?')) { return; }
+            var prev = S.view;
             S.view = b.getAttribute('data-view');
+            // "Lokasyon" yerleşimi cihazları lokasyon kutularına ayırır; çıkınca önceki gruplamaya dön
+            if (S.view === 'location' && S.groupBy !== 'location') { S.groupBeforeLocation = S.groupBy; S.groupBy = 'location'; S.sitesOff = {}; }
+            else if (prev === 'location' && S.view !== 'location' && S.groupBeforeLocation) { S.groupBy = S.groupBeforeLocation; S.groupBeforeLocation = null; S.sitesOff = {}; }
+            $('pt-groupby').value = S.groupBy;
             markMapDirty();
             document.querySelectorAll('[data-view]').forEach(function (x) { x.classList.toggle('is-on', x === b); });
             load(false);
@@ -1148,7 +1315,7 @@
     document.addEventListener('click', function (ev) { if (!mapsBtn.contains(ev.target) && !mapsList.contains(ev.target)) { mapsList.hidden = true; } });
     renderMapBar();
 
-    if (['type', 'iso', 'vendor'].indexOf(S.iconStyle) < 0) { S.iconStyle = 'type'; }
+    if (['card', 'type', 'iso', 'vendor'].indexOf(S.iconStyle) < 0) { S.iconStyle = 'card'; }
     if (window.PharusIcons) { window.PharusIcons.setStyle(S.iconStyle); }
     document.querySelectorAll('[data-icons]').forEach(function (b) {
         b.classList.toggle('is-on', b.getAttribute('data-icons') === S.iconStyle);
@@ -1192,7 +1359,15 @@
     if (drawBtn) { drawBtn.addEventListener('click', startDrawing); }
     function applyTheme() {
         $('pt-app').setAttribute('data-theme', S.theme);
-        if (S.cy) { S.cy.style(styleFor()); }
+        if (!S.cy || !S.data) { return; }
+        if (!isManual()) {
+            // Kart resimleri ve siteler arası renk temadan üretilir; yerleşim yerinde kalır
+            S.cy.batch(function () {
+                S.cy.nodes(':childless').forEach(function (el) { var n = nodeById(el.id()); if (n) { el.data('icon', nodeIcon(n)); } });
+                S.cy.edges('.xsite').data('fc', theme().site);
+            });
+        }
+        S.cy.style(styleFor());
     }
     $('pt-theme').addEventListener('click', function () {
         S.theme = S.theme === 'dark' ? 'light' : 'dark';
@@ -1200,13 +1375,24 @@
         applyTheme();
     });
     applyTheme();
-    var lg = $('pt-legend');
-    try { lg.setAttribute('data-open', localStorage.getItem('pt-legend') === '1' ? '1' : '0'); } catch (e) { /* depolama kapalı */ }
-    $('pt-legend-toggle').addEventListener('click', function () {
-        var open = lg.getAttribute('data-open') !== '1';
-        lg.setAttribute('data-open', open ? '1' : '0');
-        try { localStorage.setItem('pt-legend', open ? '1' : '0'); } catch (e) { /* depolama kapalı */ }
-    });
+    // Açılır kartlar: Görünüm menüsü, grup listesi, ayrıntılı lejant
+    function popover(btnId, popId) {
+        var btn = $(btnId), pop = $(popId);
+        if (!btn || !pop) { return; }
+        btn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            pop.hidden = !pop.hidden;
+            btn.setAttribute('aria-expanded', String(!pop.hidden));
+            if (!pop.hidden) { var f = pop.querySelector('input[type=search]'); if (f) { f.focus(); } }
+        });
+        document.addEventListener('click', function (ev) {
+            if (!pop.hidden && ev.target.isConnected && !pop.contains(ev.target) && !btn.contains(ev.target)) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
+        });
+        document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !pop.hidden) { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); btn.focus(); } });
+    }
+    popover('pt-view-btn', 'pt-view-pop');
+    popover('pt-groups-more', 'pt-groups-pop');
+    popover('pt-legend-toggle', 'pt-legend');
     $('pt-group-filter').addEventListener('input', function (ev) { S.groupFilter = ev.target.value; renderChrome(); });
     document.querySelectorAll('[data-groups]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -1223,7 +1409,7 @@
         nodeIcon: nodeIcon, nodeLabel: nodeLabel, edgeLabel: edgeLabel, edgeWidth: edgeWidth, edgeClasses: edgeClasses,
         styleFor: styleFor, theme: theme, nodePanel: nodePanel, edgePanel: edgePanel, showPanel: showPanel, renderMapBar: renderMapBar,
         renderChrome: renderChrome, api: api, notify: notify, syncUrl: syncUrl, closeMap: closeMap, render: render, setManualChrome: setManualChrome,
-        layerName: layerName, flowData: flowData, startFlow: startFlow, bps: bps, heat: heat
+        layerName: layerName, flowData: flowData, startFlow: startFlow, bps: bps, heat: heat, shortPort: shortPort
     };
 
     load(false);
