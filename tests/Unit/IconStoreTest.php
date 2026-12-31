@@ -31,4 +31,27 @@ final class IconStoreTest extends TestCase
         @unlink($dir . '/icons.json');
         @rmdir($dir);
     }
+
+    public function testSecurityKindsAcceptedAndKindListsMatchAcrossLayers(): void
+    {
+        $dir = sys_get_temp_dir() . '/pt-icon-' . bin2hex(random_bytes(4));
+        $s = new IconStore($dir);
+        foreach (['vpn', 'ipsec', 'sslvpn', 'mfa', 'auth', 'waf', 'proxy', 'pc'] as $k) {
+            $this->assertTrue($s->set('d1', $k), "$k simgesi kabul edilmeli");
+        }
+        $g = $s->apply(['nodes' => [['id' => 'd1', 'kind' => 'switch']]]);
+        $this->assertSame('pc', $g['nodes'][0]['kind']);
+        @unlink($dir . '/icons.json');
+        @rmdir($dir);
+
+        // Tarayıcıdaki simge listesi, elle simge kaydı ve çizim kaydı aynı türleri tanımalı:
+        // biri eksikse seçilen simge kaydedilmez ya da çizim yeniden açılınca "Diğer"e döner.
+        $js = (string) file_get_contents(dirname(__DIR__, 2) . '/resources/assets/icons.js');
+        $this->assertSame(1, preg_match('~var KINDS = \[([^\]]+)\]~', $js, $m), 'icons.js KINDS listesi bulunamadı');
+        preg_match_all("~'([a-z0-9]+)'~", $m[1], $jsKinds);
+        $map = (new \ReflectionClass(\Arya\PharusTopology\Topology\MapStore::class))->getReflectionConstant('KINDS')->getValue();
+        $sorted = fn (array $a) => (sort($a) ? $a : $a);
+        $this->assertSame($sorted($jsKinds[1]), $sorted(IconStore::KINDS), 'icons.js ↔ IconStore');
+        $this->assertSame($sorted(IconStore::KINDS), $sorted($map), 'IconStore ↔ MapStore');
+    }
 }

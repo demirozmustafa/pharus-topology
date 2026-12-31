@@ -9,12 +9,17 @@
 
     var BASE = {
         switch: '#1E88E5', l3switch: '#283593', router: '#00897B', firewall: '#E53935', lb: '#F57C00',
-        server: '#546E7A', hypervisor: '#7B1FA2', storage: '#C2185B', ap: '#43A047', cloud: '#78909C', generic: '#78909C'
+        server: '#546E7A', hypervisor: '#7B1FA2', storage: '#C2185B', ap: '#43A047', cloud: '#78909C', generic: '#78909C',
+        vpn: '#00796B', ipsec: '#006978', sslvpn: '#1565C0', mfa: '#3949AB', auth: '#455A64', waf: '#B71C1C', proxy: '#5D6B1E', pc: '#546E7A'
     };
     var LABELS = {
         switch: 'Switch', l3switch: 'Core / L3 switch', router: 'Router', firewall: 'Firewall', lb: 'Load balancer',
-        server: 'Sunucu', hypervisor: 'Hypervisor', storage: 'Depolama', ap: 'Kablosuz AP', cloud: 'ISP / dış ağ', generic: 'Diğer'
+        server: 'Sunucu', hypervisor: 'Hypervisor', storage: 'Depolama', ap: 'Kablosuz AP', cloud: 'ISP / dış ağ', generic: 'Diğer',
+        vpn: 'VPN gateway', ipsec: 'IPsec tünel', sslvpn: 'SSL VPN', mfa: 'MFA / OTP', auth: 'Kimlik sunucusu', waf: 'WAF', proxy: 'Proxy', pc: 'İstemci / PC'
     };
+    // Menülerdeki sıra: altyapı, güvenlik/erişim, uç, dış ağ, diğer
+    var KINDS = ['switch', 'l3switch', 'router', 'firewall', 'lb', 'server', 'hypervisor', 'storage', 'ap',
+        'vpn', 'ipsec', 'sslvpn', 'mfa', 'auth', 'waf', 'proxy', 'pc', 'cloud', 'generic'];
     var BADGE = { warning: '#FB8C00', critical: '#E53935', down: '#E53935', maintenance: '#1E88E5' };
 
     function hex(c) { var n = parseInt(c.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
@@ -162,14 +167,29 @@
             g.frontRect(30, 4, 26, 6, 12, c.dark);
         }
     };
+    // 3B stilde güvenlik/erişim türleri kendi renginde kutu (düz stilde her birinin glifi var)
+    ['vpn', 'ipsec', 'sslvpn', 'mfa', 'auth', 'waf', 'proxy', 'pc'].forEach(function (k) {
+        DRAW[k] = function (g, c) { g.box(0, 0, 0, 30, 30, 18, c); g.frontRect(30, 4, 26, 6, 12, c.dark); g.frontRect(30, 22, 25, 13.5, 15, '#7CFC9A'); };
+    });
 
     // ---- düz (yuvarlak) simgeler: haritada küçük boyutta en okunaklı stil ----
     var FLAT = {
         switch: '#F2994A', l3switch: '#D9721C', router: '#3DB86B', firewall: '#EB5545', lb: '#8E6FDB',
-        server: '#3AAFD3', hypervisor: '#EDB23A', storage: '#7A6CC9', ap: '#E9679A', cloud: '#FFFFFF', generic: '#97A6B9'
+        server: '#3AAFD3', hypervisor: '#EDB23A', storage: '#7A6CC9', ap: '#E9679A', cloud: '#FFFFFF', generic: '#97A6B9',
+        vpn: '#21A08E', ipsec: '#16849A', sslvpn: '#3F86D9', mfa: '#5468D8', auth: '#62788F', waf: '#C0392B', proxy: '#7E8D2E', pc: '#6B7A8F'
     };
     var GL = 'fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+    var GT = 'fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
+    var SHIELD = '<path d="M12 3 19 5.8v5.4c0 4.5-3 7.7-7 9.8-4-2.1-7-5.3-7-9.8V5.8z" ' + GL + '/>';
     var GLYPH = {
+        vpn: SHIELD + '<rect x="9.2" y="11.2" width="5.6" height="4.4" rx="1" fill="#fff"/><path d="M10.4 11.2V9.9a1.6 1.6 0 0 1 3.2 0v1.3" ' + GT + '/>',
+        ipsec: '<ellipse cx="6.2" cy="12" rx="2.6" ry="5.6" ' + GL + '/><path d="M6.2 6.4h11.6a2.6 5.6 0 0 1 0 11.2H6.2" ' + GL + '/><path d="M10 12h6.5M14.3 9.8l2.2 2.2-2.2 2.2" ' + GT + '/>',
+        sslvpn: '<circle cx="10.5" cy="10.5" r="7" ' + GL + '/><path d="M3.5 10.5h14M10.5 3.5c-2.4 2.2-2.4 11.8 0 14M10.5 3.5c2.4 2.2 2.4 11.8 0 14" ' + GT + '/><rect x="14.6" y="15.2" width="6.8" height="5.4" rx="1.2" fill="#fff"/><path d="M16.1 15.2v-1.1a1.9 1.9 0 0 1 3.8 0v1.1" ' + GT + '/>',
+        mfa: '<rect x="7" y="3" width="10" height="18" rx="2.2" ' + GL + '/><path d="M9.8 11.6l1.6 1.6 2.9-3.1M11 17.6h2" ' + GL + '/>',
+        auth: '<circle cx="9" cy="8" r="3.2" ' + GL + '/><path d="M3.5 19.5c.4-3.4 2.6-5.4 5.5-5.4 1.2 0 2.2.3 3.1.9" ' + GL + '/><circle cx="16.4" cy="14.4" r="2.3" ' + GL + '/><path d="m18 16 3 3M19.6 17.6l-1.3 1.3" ' + GL + '/>',
+        waf: SHIELD + '<path d="M8.4 9.6l1.3 5 2.3-3.8 2.3 3.8 1.3-5" ' + GT + '/>',
+        proxy: '<rect x="9" y="7.5" width="6" height="9" rx="1.5" ' + GL + '/><path d="M2.5 12H9M15 12h6.5M18.6 9.1l2.9 2.9-2.9 2.9" ' + GL + '/>',
+        pc: '<rect x="3.5" y="4.5" width="17" height="11" rx="1.6" ' + GL + '/><path d="M9 19.5h6M12 15.5v4" ' + GL + '/>',
         switch: '<path d="M4 8.5h13M14 5.5l3 3-3 3M20 15.5H7M10 12.5l-3 3 3 3" ' + GL + '/>',
         l3switch: '<path d="M4 7h12M13.5 4.5 16 7l-2.5 2.5M20 17H8M10.5 14.5 8 17l2.5 2.5M19 4v6M17 8l2 2 2-2" ' + GL + '/>',
         router: '<path d="M12 3v6M9.5 6.5 12 9l2.5-2.5M12 21v-6M9.5 17.5 12 15l2.5 2.5M3 12h6M6.5 9.5 9 12l-2.5 2.5M21 12h-6M17.5 9.5 15 12l2.5 2.5" ' + GL + '/>',
@@ -252,7 +272,7 @@
     }
 
     window.PharusIcons = {
-        svg: svg, uri: uri, badge: badge, badgeBody: badgeBody, labels: LABELS, kinds: Object.keys(DRAW), colors: FLAT,
+        svg: svg, uri: uri, badge: badge, badgeBody: badgeBody, labels: LABELS, kinds: KINDS, colors: FLAT,
         setStyle: function (s) { STYLE = s === 'iso' ? 'iso' : 'flat'; }, style: function () { return STYLE; }
     };
 })();

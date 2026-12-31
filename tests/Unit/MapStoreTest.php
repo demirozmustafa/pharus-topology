@@ -61,6 +61,15 @@ final class MapStoreTest extends TestCase
         rmdir($dir);
     }
 
+    public function testSecurityShapeKindsSurviveSave(): void
+    {
+        $doc = MapStore::cleanDoc(['nodes' => [
+            ['id' => 'n:v', 'type' => 'shape', 'kind' => 'ipsec', 'x' => 0, 'y' => 0],
+            ['id' => 'n:m', 'type' => 'shape', 'kind' => 'mfa', 'x' => 1, 'y' => 1],
+        ], 'edges' => []]);
+        $this->assertSame(['ipsec', 'mfa'], array_column($doc['nodes'], 'kind'), 'IPsec/MFA şekli kayıtta "Diğer"e dönmez');
+    }
+
     public function testDrawnLinkKeepsRealPortsOnlyOnDeviceEnds(): void
     {
         $doc = MapStore::cleanDoc([

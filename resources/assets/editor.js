@@ -600,6 +600,23 @@
         c.on('dbltap', 'node', function (ev) { if (E.editing && !ev.target.hasClass('handle')) { focusField('name'); } });
         c.on('mouseover', 'edge', function (ev) { ev.target.addClass('hover'); });
         c.on('mouseout', 'edge', function (ev) { ev.target.removeClass('hover'); });
+        // Sağ tık: Pharus cihazında simge (her haritada aynı), elle eklenen cihazda çizimdeki tip
+        c.on('cxttap', 'node', function (ev) {
+            var el = ev.target, n = docNode(el.id());
+            if (!n || !window.PharusIcons || !window.PharusIcons.badge) { return; }
+            var spec = null;
+            if (n.type === 'device') {
+                var live = PT.nodeById(n.id);
+                if (live && PT.canSetKind()) { spec = PT.liveKindSpec(live); }
+            } else if (n.type === 'shape' && E.editing) {
+                spec = { title: n.name || Icons.labels[n.kind], auto: null, current: n.kind, pick: function (k) { if (k) { setShapeKind(n, el, k); } } };
+            }
+            if (!spec) { return; }
+            var at = PT.ctxPoint(ev);
+            if (!el.selected()) { c.$(':selected').unselect(); el.select(); }
+            PT.openKindMenu(spec, at.x, at.y);
+        });
+        c.on('pan zoom', PT.closeKindMenu);
         if (!E.editing) { return; }
 
         // bağlama: sürükle-bırak ya da iki tık
@@ -944,6 +961,7 @@
             }
             p.innerHTML = PT.nodePanel(live);
             p.querySelectorAll('[data-ego], [data-hide], [data-trace]').forEach(function (b) { b.remove(); });
+            PT.bindKindSelect(p);
             if (E.editing) {
                 var acts = p.querySelector('.pt-actions');
                 acts.insertAdjacentHTML('beforeend', '<button type="button" class="pt-btn" data-x="nb">Komşularını ekle</button><button type="button" class="pt-btn pt-btn-danger" data-x="del">Haritadan kaldır</button>');
@@ -977,6 +995,15 @@
         }
         bindNodeForm(p, n, el);
     }
+    function setShapeKind(n, el, kind) {
+        if (!kind || kind === n.kind) { return; }
+        var prev = snapshot(), old = n.kind;
+        n.kind = kind;
+        if (!n.name || n.name === Icons.labels[old]) { n.name = Icons.labels[n.kind]; }
+        var fresh = nodeEl(n);
+        el.data({ icon: fresh.data.icon, label: fresh.data.label, kind: n.kind, name: n.name });
+        changed(prev); panel();
+    }
     function bindNodeForm(p, n, el) {
         p.querySelectorAll('[data-f]').forEach(function (f) {
             var key = f.getAttribute('data-f');
@@ -991,14 +1018,7 @@
             f.addEventListener('change', function () { changed(E.before); E.before = null; });
         });
         p.querySelectorAll('[data-kind]').forEach(function (b) {
-            b.addEventListener('click', function () {
-                var prev = snapshot(), old = n.kind;
-                n.kind = b.getAttribute('data-kind');
-                if (!n.name || n.name === Icons.labels[old]) { n.name = Icons.labels[n.kind]; }
-                var fresh = nodeEl(n);
-                el.data({ icon: fresh.data.icon, label: fresh.data.label, kind: n.kind, name: n.name });
-                changed(prev); panel();
-            });
+            b.addEventListener('click', function () { setShapeKind(n, el, b.getAttribute('data-kind')); });
         });
         p.querySelectorAll('[data-color]').forEach(function (b) {
             b.addEventListener('click', function () { var prev = snapshot(); n.color = b.getAttribute('data-color'); el.data('bc', ZONES[n.color]); changed(prev); panel(); });

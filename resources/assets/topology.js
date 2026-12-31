@@ -339,7 +339,7 @@
             .replace(/^Ethernet/i, 'Et').replace(/^Management/i, 'Ma');
     }
     function cardMode() { return S.iconStyle === 'card' && !(S.map && S.map.mode === 'manual'); }
-    var KIND_SHORT = { switch: 'SW', l3switch: 'SW', router: 'RT', firewall: 'FW', lb: 'LB', server: 'SRV', hypervisor: 'HV', storage: 'STG', ap: 'AP', cloud: 'ISP', generic: 'DEV' };
+    var KIND_SHORT = { switch: 'SW', l3switch: 'SW', router: 'RT', firewall: 'FW', lb: 'LB', server: 'SRV', hypervisor: 'HV', storage: 'STG', ap: 'AP', cloud: 'ISP', generic: 'DEV', vpn: 'VPN', ipsec: 'IPS', sslvpn: 'SSL', mfa: 'MFA', auth: 'AUTH', waf: 'WAF', proxy: 'PRX', pc: 'PC' };
     function kindShort(n) { return n.layer === 'OOB' && (n.kind === 'switch' || n.kind === 'generic') ? 'OOB' : (KIND_SHORT[n.kind] || 'DEV'); }
     function clip(s, max) { s = String(s || ''); return s.length > max ? s.slice(0, max - 1) + '…' : s; }
     // Kart görünümü: tip rozeti + ad + IP + durum noktası; Cytoscape HTML çizemediği için SVG resim
@@ -693,14 +693,9 @@
         cy.on('cxttap', 'node', function (ev) {
             var el = ev.target, n = nodeById(el.id());
             if (!n || el.hasClass('site') || !canSetKind()) { return; }
-            var oe = ev.originalEvent || {}, pt = oe.touches && oe.touches[0] ? oe.touches[0] : (oe.changedTouches && oe.changedTouches[0]) || oe;
-            var x = pt.clientX, y = pt.clientY;
-            if (x == null || y == null) { // dokunmatik ya da klavye: düğümün ekrandaki yeri
-                var box = S.cy.container().getBoundingClientRect(), rp = el.renderedPosition();
-                x = box.left + rp.x; y = box.top + rp.y;
-            }
+            var at = ctxPoint(ev), x = at.x, y = at.y;
             S.selected = { type: 'node', id: n.id }; showPanel();
-            openKindMenu(n, x, y);
+            openKindMenu(liveKindSpec(n), x, y);
         });
         cy.on('pan zoom', closeKindMenu);
         cy.on('tap', 'node', function (ev) {
@@ -814,20 +809,25 @@
         });
         var hb = p.querySelector('[data-hide]');
         if (hb) { hb.addEventListener('click', function () { S.hidden[hb.getAttribute('data-hide')] = true; S.selected = null; markMapDirty(); render(true); renderChrome(); }); }
-        var ks = p.querySelector('[data-kind-for]');
-        if (ks) {
-            ks.addEventListener('change', function () {
-                ks.disabled = true;
-                setKind(ks.getAttribute('data-kind-for'), ks.value || null).catch(function () { ks.disabled = false; });
-            });
-        }
+        bindKindSelect(p);
         var eb = p.querySelector('[data-ego]');
         if (eb) { eb.addEventListener('click', function () { enterEgo(eb.getAttribute('data-ego')); }); }
         var tb = p.querySelector('[data-trace]');
         if (tb) { tb.addEventListener('click', function () { startTrace(tb.getAttribute('data-trace')); }); }
     }
     // Elle simge: yönetici seçer, herkes için geçerli (icons.json); kind boş = otomatik tahmin
-    function canSetKind() { return !!(window.PharusIcons && window.PharusIcons.badge && cfg.canEdit && cfg.iconUrl && !isManual()); }
+    // Otomatik haritada da çizimde de: Pharus cihazının simgesi cihaza bağlıdır, her haritada aynı görünür
+    function canSetKind() { return !!(window.PharusIcons && window.PharusIcons.badge && cfg.canEdit && cfg.iconUrl); }
+    // Sağ tık olayının ekrandaki yeri (fare, dokunma; yoksa düğümün kendisi)
+    function ctxPoint(ev) {
+        var oe = ev.originalEvent || {}, pt = oe.touches && oe.touches[0] ? oe.touches[0] : (oe.changedTouches && oe.changedTouches[0]) || oe;
+        var x = pt.clientX, y = pt.clientY;
+        if (x == null || y == null) {
+            var box = S.cy.container().getBoundingClientRect(), rp = ev.target.renderedPosition();
+            x = box.left + rp.x; y = box.top + rp.y;
+        }
+        return { x: x, y: y };
+    }
     function setKind(id, kind) {
         return api('POST', cfg.iconUrl, { id: id, kind: kind }).then(function () {
             var n = nodeById(id);
@@ -837,23 +837,39 @@
                 var el = S.cy && S.cy.getElementById(id);
                 if (el && el.length) { el.data('icon', nodeIcon(n)); el.toggleClass('vendor', !cardMode() && !!vendorIcon(n)); }
             }
-            renderChrome(); if (S.selected && S.selected.id === id) { showPanel(); }
+            renderChrome();
+            if (isManual()) { window.PTEditor.panel(); } else if (S.selected && S.selected.id === id) { showPanel(); }
             notify(kind ? 'Simge değiştirildi: ' + (window.PharusIcons.labels[kind] || kind) : 'Simge otomatiğe döndü', 'success');
         }).catch(function (e) { notify('Simge kaydedilemedi: ' + e.message, 'error'); throw e; });
+    }
+    function bindKindSelect(p) {
+        var ks = p.querySelector('[data-kind-for]');
+        if (ks) {
+            ks.addEventListener('change', function () {
+                ks.disabled = true;
+                setKind(ks.getAttribute('data-kind-for'), ks.value || null).catch(function () { ks.disabled = false; });
+            });
+        }
     }
     // Sağ tık menüsü: simge seçimi
     var ctxMenu = null;
     function closeKindMenu() { if (ctxMenu) { ctxMenu.remove(); ctxMenu = null; } }
-    function openKindMenu(n, x, y) {
+    // spec: { title, auto: otomatik tür ya da null (satır gösterilmez), current: seçili tür ('' = otomatik), pick(k) }
+    function liveKindSpec(n) {
+        return { title: n.name, auto: n.kind_auto || n.kind, current: n.kind_manual ? n.kind : '', pick: function (k) { setKind(n.id, k).catch(function () {}); } };
+    }
+    function openKindMenu(spec, x, y) {
         closeKindMenu();
-        var I = window.PharusIcons, auto = n.kind_auto || n.kind;
+        var I = window.PharusIcons, auto = spec.auto, cur = spec.current || '';
         var m = document.createElement('div');
         m.className = 'pt-ctx'; m.setAttribute('role', 'menu');
-        var h = '<div class="pt-ctx-h">' + esc(n.name) + ' · simge</div>' +
-            '<button type="button" role="menuitemradio" aria-checked="' + !n.kind_manual + '" data-ctx-kind=""' + (n.kind_manual ? '' : ' class="is-on"') + '>' +
-            '<span class="pt-ctx-ic">' + I.badge(auto, 22) + '</span>Otomatik · ' + esc(I.labels[auto] || auto) + '</button><div class="pt-menu-sep"></div>';
+        var h = '<div class="pt-ctx-h">' + esc(spec.title) + ' · simge</div>';
+        if (auto) {
+            h += '<button type="button" role="menuitemradio" aria-checked="' + !cur + '" data-ctx-kind=""' + (cur ? '' : ' class="is-on"') + '>' +
+                '<span class="pt-ctx-ic">' + I.badge(auto, 22) + '</span>Otomatik · ' + esc(I.labels[auto] || auto) + '</button><div class="pt-menu-sep"></div>';
+        }
         I.kinds.forEach(function (k) {
-            var on = n.kind_manual && n.kind === k;
+            var on = cur === k;
             h += '<button type="button" role="menuitemradio" aria-checked="' + on + '" data-ctx-kind="' + k + '"' + (on ? ' class="is-on"' : '') + '>' +
                 '<span class="pt-ctx-ic">' + I.badge(k, 22) + '</span>' + esc(I.labels[k]) + '</button>';
         });
@@ -863,7 +879,7 @@
         m.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + 'px';
         m.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + 'px';
         m.querySelectorAll('[data-ctx-kind]').forEach(function (b) {
-            b.addEventListener('click', function () { var k = b.getAttribute('data-ctx-kind') || null; closeKindMenu(); setKind(n.id, k).catch(function () {}); });
+            b.addEventListener('click', function () { var k = b.getAttribute('data-ctx-kind') || null; closeKindMenu(); spec.pick(k); });
         });
         ctxMenu = m;
         var first = m.querySelector('.is-on') || m.querySelector('button'); if (first) { first.focus(); }
@@ -890,7 +906,7 @@
         if (n.os || n.version) { h += '<dt>OS</dt><dd>' + esc([n.os, n.version].filter(Boolean).join(' ')) + '</dd>'; }
         h += '<dt>Lokasyon</dt><dd>' + esc(n.location || 'Lokasyonsuz') + '</dd>';
         h += '<dt>Katman</dt><dd>' + esc(layerName(n.layer)) + '</dd>';
-        if (window.PharusIcons && cfg.canEdit && !isManual()) {
+        if (window.PharusIcons && cfg.canEdit && cfg.iconUrl) {
             // Yönetici simgeyi seçebilir (herkes için); "Otomatik" tahmine döner
             var L = window.PharusIcons.labels, auto = n.kind_auto || n.kind;
             h += '<dt><label for="pt-kind-sel">Simge</label></dt><dd title="Haritada cihaza sağ tıklayarak da değiştirebilirsiniz"><select id="pt-kind-sel" class="pt-select pt-select-sm" data-kind-for="' + esc(n.id) + '">' +
@@ -1477,7 +1493,8 @@
         nodeIcon: nodeIcon, nodeLabel: nodeLabel, edgeLabel: edgeLabel, edgeWidth: edgeWidth, edgeClasses: edgeClasses,
         styleFor: styleFor, theme: theme, nodePanel: nodePanel, edgePanel: edgePanel, showPanel: showPanel, renderMapBar: renderMapBar,
         renderChrome: renderChrome, api: api, notify: notify, syncUrl: syncUrl, closeMap: closeMap, render: render, setManualChrome: setManualChrome,
-        layerName: layerName, flowData: flowData, startFlow: startFlow, bps: bps, heat: heat, shortPort: shortPort
+        layerName: layerName, flowData: flowData, startFlow: startFlow, bps: bps, heat: heat, shortPort: shortPort,
+        canSetKind: canSetKind, liveKindSpec: liveKindSpec, openKindMenu: openKindMenu, closeKindMenu: closeKindMenu, ctxPoint: ctxPoint, bindKindSelect: bindKindSelect
     };
 
     load(false);

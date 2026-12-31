@@ -8,7 +8,8 @@ namespace Arya\PharusTopology\Topology;
  */
 final class IconStore
 {
-    public const KINDS = ['switch', 'l3switch', 'router', 'firewall', 'lb', 'server', 'hypervisor', 'storage', 'ap', 'cloud', 'generic'];
+    public const KINDS = ['switch', 'l3switch', 'router', 'firewall', 'lb', 'server', 'hypervisor', 'storage', 'ap', 'cloud', 'generic',
+        'vpn', 'ipsec', 'sslvpn', 'mfa', 'auth', 'waf', 'proxy', 'pc'];
 
     public function __construct(private readonly string $dir)
     {

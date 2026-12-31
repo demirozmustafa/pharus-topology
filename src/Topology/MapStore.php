@@ -132,7 +132,8 @@ final class MapStore
         return $clean;
     }
 
-    private const KINDS = ['switch', 'l3switch', 'router', 'firewall', 'lb', 'server', 'hypervisor', 'storage', 'ap', 'cloud', 'generic'];
+    private const KINDS = ['switch', 'l3switch', 'router', 'firewall', 'lb', 'server', 'hypervisor', 'storage', 'ap', 'cloud', 'generic',
+        'vpn', 'ipsec', 'sslvpn', 'mfa', 'auth', 'waf', 'proxy', 'pc'];
     private const MEDIA = ['', 'fiber_sm', 'fiber_mm', 'fiber', 'dac', 'copper', 'wireless', 'virtual'];
     private const ZONE_COLORS = ['blue', 'green', 'orange', 'red', 'purple', 'gray'];
 
